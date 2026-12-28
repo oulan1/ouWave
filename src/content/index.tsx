@@ -150,6 +150,7 @@ class OuWaveContentApp {
   } | null = null;
   private nativeKaraokeTime = 0;
   private nativeKaraokeDuration = 0;
+  private nativePlaying = false;
   private nativeTimeTimer: number | null = null;
   private trackPageSync: TrackPageSync;
 
@@ -212,12 +213,34 @@ class OuWaveContentApp {
       },
       onInteraction: (label) => this.triggerBottomSyncFeedback(label),
     });
-    this.trackPageSync = new TrackPageSync({
-      onTogglePlay: () => void this.handleTogglePlay(),
-      onSeek: (sec) => this.player?.seekTo(sec),
-      onToggleLike: () => void this.handleToggleLike(),
+      this.trackPageSync = new TrackPageSync({
+      onTogglePlay: () => {
+        if (this.waveOwnsBottomBar) {
+          void this.handleTogglePlay();
+        } else {
+          document.querySelector<HTMLButtonElement>('.playControls .playControl')?.click();
+        }
+      },
+      onSeek: (sec) => {
+        if (this.waveOwnsBottomBar) {
+          this.player?.seekTo(sec);
+        } else {
+          this.postToMain({ type: 'SEEK_NATIVE', seconds: sec });
+          this.nativeKaraokeTime = sec;
+          this.syncBottomBar();
+        }
+      },
+      onToggleLike: () => {
+        if (this.waveOwnsBottomBar) {
+          void this.handleToggleLike();
+        } else {
+          document.querySelector<HTMLButtonElement>('.playControls .playbackSoundBadge__like')?.click();
+        }
+      },
       onOpenLyrics: () => void this.openLyricsFromContext(),
-      onInteraction: (label) => this.triggerBottomSyncFeedback(label),
+      onInteraction: (label) => {
+        if (this.waveOwnsBottomBar) this.triggerBottomSyncFeedback(label);
+      },
     });
   }
 
@@ -438,6 +461,10 @@ class OuWaveContentApp {
           ended: boolean;
         } | null;
         if (info && !this.waveOwnsBottomBar) {
+          this.nativePlaying = info.playing;
+          this.nativeKaraokeTime = info.currentTime;
+          if (info.duration > 0) this.nativeKaraokeDuration = info.duration;
+          this.syncBottomBar();
           void this.handleNativePlayState(info);
         }
         break;
@@ -1423,6 +1450,17 @@ class OuWaveContentApp {
     void this.probeBottomPlayerLyrics();
   }
 
+  private readBottomTimelineTotalSeconds(): number {
+    const el = document.querySelector<HTMLElement>(
+      '.playControls .playbackTimeline:not(.ouwave-timeline) .playbackTimeline__duration',
+    );
+    const txt = (el?.querySelector('span:last-child')?.textContent ?? el?.textContent ?? '').trim();
+    const m = txt.match(/(\d+):(\d{2})(?::(\d{2}))?/);
+    if (!m) return 0;
+    if (m[3]) return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+    return Number(m[1]) * 60 + Number(m[2]);
+  }
+
   private syncBottomBar(): void {
     const owns = this.waveOwnsBottomBar && Boolean(this.currentTrack);
     this.bottomSync.sync(
@@ -1437,14 +1475,55 @@ class OuWaveContentApp {
       },
       owns,
     );
-    this.trackPageSync.syncTrackHero({
-      track: this.currentTrack,
-      active: owns,
-      playing: this.playing,
-      liked: this.currentLiked,
-      currentTime: this.currentTime,
-      duration: this.duration,
-    });
+
+    if (owns) {
+      this.trackPageSync.syncTrackHero({
+        track: this.currentTrack,
+        active: true,
+        playing: this.playing,
+        liked: this.currentLiked,
+        currentTime: this.currentTime,
+        duration: this.duration,
+      });
+    } else {
+      // Also mirror SoundCloud's native bottom player onto the track page card if webiIframe shows 0:00!
+      const pageMeta = readTrackPageMeta();
+      const bottomMeta = readBottomPlayerMeta();
+      const sameNativeTrack = Boolean(
+        pageMeta &&
+          bottomMeta &&
+          pageMeta.title.trim().toLowerCase() === bottomMeta.title.trim().toLowerCase(),
+      );
+      const nativeTime = this.nativeKaraokeTime || this.readBottomTimelineSeconds();
+      const nativeDur = this.nativeKaraokeDuration || this.readBottomTimelineTotalSeconds();
+      const nativeBtnPlaying = Boolean(
+        document.querySelector('.playControls .playControl.playing'),
+      );
+      if (sameNativeTrack && (nativeTime > 0 || nativeBtnPlaying)) {
+        const fakeTrack: ScTrack = {
+          id: 0,
+          title: bottomMeta!.title,
+          user_id: 0,
+          user: { id: 0, username: bottomMeta!.artist },
+          duration: Math.round(nativeDur * 1000),
+          permalink_url: location.href,
+        };
+        this.trackPageSync.syncTrackHero({
+          track: fakeTrack,
+          matchByTitle: true,
+          active: true,
+          playing: this.nativePlaying || nativeBtnPlaying,
+          liked: Boolean(
+            document.querySelector('.playControls .playbackSoundBadge__like.sc-button-selected'),
+          ),
+          currentTime: nativeTime,
+          duration: nativeDur,
+        });
+      } else {
+        this.trackPageSync.release();
+      }
+    }
+
     const showBottomLyrics = owns
       ? Boolean(this.waveLyrics)
       : Boolean(this.bottomNativeLyrics);

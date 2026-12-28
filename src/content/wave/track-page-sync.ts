@@ -208,10 +208,15 @@ export class TrackPageSync {
   }
 
   private findHeroElement(): { doc: Document; hero: HTMLElement } | null {
-    // 1. Same-origin webiIframe track page (verified from DevTools: section[aria-label="Track header"])
+    // 1. Same-origin webiIframe track page (pick the header section that actually contains the waveform canvas!)
     const webi = getWebiTrackDoc();
     if (webi) {
       const headers = webi.querySelectorAll<HTMLElement>('section[aria-label="Track header"]');
+      for (const sec of headers) {
+        if (sec.querySelector('canvas') && sec.getBoundingClientRect().height > 100) {
+          return { doc: webi, hero: sec };
+        }
+      }
       for (const sec of headers) {
         if (sec.getBoundingClientRect().height > 100) {
           return { doc: webi, hero: sec };
@@ -288,6 +293,7 @@ export class TrackPageSync {
 
   syncTrackHero(params: {
     track: ScTrack | null;
+    matchByTitle?: boolean;
     active: boolean;
     playing: boolean;
     liked: boolean;
@@ -297,7 +303,8 @@ export class TrackPageSync {
     this.playing = params.playing;
     this.duration = params.duration > 0 ? params.duration : (params.track?.duration ?? 0) / 1000;
 
-    const matchesPage = params.active && this.isViewingTrack(params.track);
+    const matchesPage =
+      params.active && (params.matchByTitle ? true : this.isViewingTrack(params.track));
     this.active = matchesPage;
 
     if (!matchesPage || !params.track) {
