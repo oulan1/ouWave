@@ -26,18 +26,14 @@ import {
 } from '../shared/db';
 import { parseTrackTags } from '../shared/filters';
 import { ACTIVITY_PROFILE, isDisplayableGenre, normalizeGenre } from '../shared/genres';
-import { HotHistoryCache } from '../shared/lru-history';
 import { buildWaveQueue } from '../shared/recommender';
 import {
   fetchCharts,
   fetchMe,
   fetchRelatedTracks,
   fetchTrackById,
-  fetchTracksByIds,
   fetchUserLikes,
   fetchUserTasteTracks,
-  resolveTrackById,
-  resolveTrackStream,
   searchTracks,
   setTrackLikeRemote,
   upgradeArtworkUrl,
@@ -55,17 +51,14 @@ import { getStorageValues, setEqualizerSettings } from '../shared/storage';
 import { DEFAULT_EQ_SETTINGS } from '../shared/eq-presets';
 import {
   DEFAULT_WAVE_FILTERS,
-  DEFAULT_WAVE_FX,
   STORAGE_KEYS,
   type EqualizerSettings,
   type MemoryStats,
   type NativeEqStatus,
-  type ResolvedTrackStream,
   type RuntimeMessage,
   type ScTrack,
   type SessionHistoryItem,
   type SessionInfo,
-  type WaveAudioFx,
   type WaveFilters,
 } from '../shared/types';
 import { fetchLrclibLyrics, findActiveLyricIndex, type ParsedLyrics } from '../shared/lyrics';
@@ -77,8 +70,7 @@ import eqCss from './eq/eq.css';
 import { KaraokeOverlay } from './lyrics/KaraokeOverlay';
 import karaokeCss from './lyrics/karaoke.css';
 import { observeSiteTheme, type SiteTheme } from './theme';
-import { WaveAudioPlayer } from './wave/audio-engine';
-import { BottomPlayerSync, readSoundCloudVolume } from './wave/bottom-player-sync';
+import { readSoundCloudVolume } from './wave/bottom-player-sync';
 import { DEFAULT_SC_PALETTE, extractArtworkPalette, type WavePalette } from './wave/palette';
 import { PipMiniPlayer } from './wave/pip-player';
 import {
@@ -128,8 +120,6 @@ class OuWaveContentApp {
   private theme: SiteTheme = 'dark';
   private eqSettings: EqualizerSettings = DEFAULT_EQ_SETTINGS;
   private tasteOnlyMode = false;
-  private waveHistoryFull: { playedAt: number; track: ScTrack }[] = [];
-  private historyHydrated = false;
   private nativeEqStatus: NativeEqStatus = 'idle';
   private session: SessionInfo = { clientId: null, oauthToken: null, currentUser: null };
   private filters: WaveFilters = { ...DEFAULT_WAVE_FILTERS };
@@ -138,9 +128,14 @@ class OuWaveContentApp {
   private adBlocker = new SoundCloudAdBlocker();
   private supporterBadges = new SupporterBadges();
   private pipPlayer: PipMiniPlayer;
-  private audioFx: WaveAudioFx = { ...DEFAULT_WAVE_FX };
-  private player: WaveAudioPlayer | null = null;
-  private hotCache: HotHistoryCache;
+  private waveVolume = 0.85;
+  private waveMuted = false;
+  private waveMaxTime = 0;
+  private waveListenedSeconds = 0;
+  private waveLastTick: number | null = null;
+  private waveLastEndedAt = 0;
+  private fetchAbort: AbortController | null = null;
+  private nativeSkipBound = false;
 
   private waveHost: HTMLElement | null = null;
   private waveMountRoot: HTMLElement | null = null;
@@ -182,10 +177,9 @@ class OuWaveContentApp {
   private nativeLearnLastTick: number | null = null;
   private nativeLearnFinalized = false;
 
-  // Wave playback state
+  // Wave playback state (driven natively via SoundCloud's own player!)
   private queue: ScTrack[] = [];
   private currentTrack: ScTrack | null = null;
-  private currentStream: ResolvedTrackStream | null = null;
   private currentLiked = false;
   private currentPalette: WavePalette = DEFAULT_SC_PALETTE;
   private playing = false;
@@ -198,7 +192,6 @@ class OuWaveContentApp {
   private syncPulse = false;
   private syncPulseTimer: number | null = null;
   private waveOwnsBottomBar = false;
-  private bottomSync: BottomPlayerSync;
   private rewardedSeekOrReplay = false;
   private historyCursor = -1; // -1 = live queue, 0 = most recent history item, etc.
   private sessionHistoryList: SessionHistoryItem[] = [];
@@ -213,27 +206,8 @@ class OuWaveContentApp {
   private siteFontFamily = "'Soehne', 'SoundCloud Sans', 'Inter', system-ui, -apple-system, sans-serif";
 
   constructor() {
-    this.hotCache = new HotHistoryCache(async (trackId) => {
-      return resolveTrackById(trackId, this.session);
-    }, 3);
-    this.bottomSync = new BottomPlayerSync({
-      onTogglePlay: () => void this.handleTogglePlay(),
-      onPrev: () => void this.playPrevious(),
-      onNext: () => void this.playNext(false),
-      onSeek: (sec) => this.player?.seekTo(sec),
-      onToggleLike: () => void this.handleToggleLike(),
-      onVolume: (v) => {
-        this.ensurePlayer().setVolume(v);
-        this.renderWave();
-      },
-      onToggleMute: () => {
-        const p = this.ensurePlayer();
-        p.setMuted(!p.isMuted());
-        this.renderWave();
-      },
-      onInteraction: (label) => this.triggerBottomSyncFeedback(label),
-    });
-      this.trackPageSync = new TrackPageSync({
+    this.waveVolume = readSoundCloudVolume();
+    this.trackPageSync = new TrackPageSync({
       onTogglePlay: () => {
         if (this.waveOwnsBottomBar) {
           void this.handleTogglePlay();
@@ -242,13 +216,7 @@ class OuWaveContentApp {
         }
       },
       onSeek: (sec) => {
-        if (this.waveOwnsBottomBar) {
-          this.player?.seekTo(sec);
-        } else {
-          this.postToMain({ type: 'SEEK_NATIVE', seconds: sec });
-          this.nativeKaraokeTime = sec;
-          this.syncBottomBar();
-        }
+        this.seekNative(sec);
       },
       onToggleLike: () => {
         if (this.waveOwnsBottomBar) {
@@ -276,13 +244,7 @@ class OuWaveContentApp {
         if (this.waveOwnsBottomBar) void this.playNext(false);
         else document.querySelector<HTMLButtonElement>('.playControls .skipControl__next')?.click();
       },
-      onSeek: (sec) => {
-        if (this.waveOwnsBottomBar) this.player?.seekTo(sec);
-        else {
-          this.postToMain({ type: 'SEEK_NATIVE', seconds: sec });
-          this.nativeKaraokeTime = sec;
-        }
-      },
+      onSeek: (sec) => this.seekNative(sec),
       onToggleLike: () => {
         if (this.waveOwnsBottomBar) void this.handleToggleLike();
         else document.querySelector<HTMLButtonElement>('.playControls .playbackSoundBadge__like')?.click();
@@ -291,6 +253,44 @@ class OuWaveContentApp {
         if (this.waveOwnsBottomBar) void this.handleDislike();
       },
     });
+  }
+
+  private bindNativeSkipCapture(): void {
+    if (this.nativeSkipBound) return;
+    this.nativeSkipBound = true;
+    document.addEventListener(
+      'click',
+      (ev) => {
+        if (!this.waveOwnsBottomBar) return;
+        const target = ev.target as HTMLElement | null;
+        if (!target) return;
+        if (target.closest('.playControls .skipControl__next')) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          void this.playNext(false);
+        } else if (target.closest('.playControls .skipControl__previous')) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          void this.playPrevious();
+        }
+      },
+      true,
+    );
+  }
+
+  private seekNative(sec: number): void {
+    const prev = this.currentTime;
+    this.postToMain({ type: 'SEEK_NATIVE', seconds: sec });
+    if (this.waveOwnsBottomBar) {
+      if (prev - sec >= 30) {
+        void this.handleSeekBack(prev - sec);
+      }
+      this.currentTime = sec;
+      this.renderWave();
+    } else {
+      this.nativeKaraokeTime = sec;
+      this.syncBottomBar();
+    }
   }
 
   private triggerBottomSyncFeedback(label: string): void {
@@ -364,7 +364,6 @@ class OuWaveContentApp {
       }
       if (changes[STORAGE_KEYS.equalizer]?.newValue) {
         this.eqSettings = changes[STORAGE_KEYS.equalizer].newValue as EqualizerSettings;
-        this.player?.updateEqSettings(this.eqSettings);
         this.postToMain({ type: 'SET_EQ_SETTINGS', settings: this.eqSettings });
         this.renderEq();
       }
@@ -375,6 +374,9 @@ class OuWaveContentApp {
       void this.handleRuntimeMessage(msg).then(sendResponse);
       return true;
     });
+
+    // Intercept bottom bar Next/Prev while My Wave is active
+    this.bindNativeSkipCapture();
 
     // Route & DOM resilience observer for SoundCloud SPA
     this.lastKnownHref = location.href;
@@ -414,41 +416,6 @@ class OuWaveContentApp {
     }
   }
 
-  private ensurePlayer(): WaveAudioPlayer {
-    if (this.player) return this.player;
-    this.player = new WaveAudioPlayer(
-      {
-        onStateChange: (s) => {
-          this.playing = s.playing;
-          this.loading = s.loading;
-          this.currentTime = s.currentTime;
-          this.duration = s.duration;
-          this.buffered = s.buffered;
-          this.renderWave();
-        },
-        onEnded: () => {
-          void this.handleTrackFinished();
-        },
-        onError: (msg) => {
-          this.showStatus(msg, 3500);
-          void this.playNext(true);
-        },
-        onSeekBack: (deltaSec) => {
-          void this.handleSeekBack(deltaSec);
-        },
-        onPrevAction: () => {
-          void this.playPrevious();
-        },
-        onNextAction: () => {
-          void this.playNext(false);
-        },
-      },
-      this.eqSettings,
-      readSoundCloudVolume(),
-    );
-    return this.player;
-  }
-
   private handleMainMessage(event: MessageEvent): void {
     if (event.source !== window || event.origin !== location.origin) return;
     const data = event.data as Record<string, unknown> | null;
@@ -460,7 +427,6 @@ class OuWaveContentApp {
         if (s) {
           this.session = { ...this.session, ...s };
           void this.maybeSeedColdStart();
-          void this.hydrateWaveHistoryForSc();
         }
         break;
       }
@@ -476,15 +442,27 @@ class OuWaveContentApp {
         }
         break;
       }
-      case 'NATIVE_PLAYING':
-        // Mutual pause: SC native player started -> softly pause My Wave and release bottom player/track hero
-        this.waveOwnsBottomBar = false;
-        this.bottomSync.release();
-        this.trackPageSync.release();
-        if (this.playing) {
-          this.player?.pause();
+      case 'NATIVE_PLAYING': {
+        const programmatic = Boolean(data.programmatic);
+        if (!programmatic) {
+          // User manually started an unrelated SC track -> release Wave queue ownership
+          this.waveOwnsBottomBar = false;
+          this.playing = false;
+          this.renderWave();
         }
         break;
+      }
+      case 'PLAY_IN_NATIVE_RESULT': {
+        const ok = Boolean(data.ok);
+        this.loading = false;
+        if (!ok && this.waveOwnsBottomBar) {
+          this.showStatus('Не удалось запустить трек в плеере SC — пробую следующий…', 2800);
+          void this.playNext(true);
+        } else {
+          this.renderWave();
+        }
+        break;
+      }
       case 'NATIVE_TIME': {
         const info = data.info as {
           currentTime: number;
@@ -517,6 +495,10 @@ class OuWaveContentApp {
         const trackId = Number(data.trackId);
         const liked = Boolean(data.liked);
         if (Number.isFinite(trackId) && trackId > 0) {
+          if (this.currentTrack?.id === trackId && !this.tasteOnlyMode) {
+            this.currentLiked = liked;
+            this.renderWave();
+          }
           void this.handleNativeLike(trackId, liked);
         }
         break;
@@ -526,9 +508,31 @@ class OuWaveContentApp {
           playing: boolean;
           currentTime: number;
           duration: number;
+          volume?: number;
+          muted?: boolean;
           ended: boolean;
         } | null;
-        if (info && !this.waveOwnsBottomBar) {
+        if (!info) break;
+        if (this.waveOwnsBottomBar) {
+          this.playing = info.playing;
+          this.currentTime = info.currentTime;
+          if (info.duration > 0) this.duration = info.duration;
+          if (typeof info.volume === 'number') this.waveVolume = info.volume;
+          if (typeof info.muted === 'boolean') this.waveMuted = info.muted;
+          if (info.currentTime > this.waveMaxTime) this.waveMaxTime = info.currentTime;
+          if (this.waveLastTick !== null && info.playing) {
+            const dt = info.currentTime - this.waveLastTick;
+            if (dt > 0 && dt < 2.5) this.waveListenedSeconds += dt;
+          }
+          this.waveLastTick = info.playing ? info.currentTime : null;
+          if (info.playing) this.loading = false;
+          this.renderWave();
+
+          if (info.ended && Date.now() - this.waveLastEndedAt > 2000) {
+            this.waveLastEndedAt = Date.now();
+            void this.handleTrackFinished();
+          }
+        } else {
           this.nativePlaying = info.playing;
           this.nativeKaraokeTime = info.currentTime;
           if (info.duration > 0) this.nativeKaraokeDuration = info.duration;
@@ -619,12 +623,10 @@ class OuWaveContentApp {
 
     if (msg.type === 'RESET_WAVE') {
       await resetAllWaveData({ preserveBaseline: true });
-      this.hotCache.clear();
       this.queue = [];
       this.recentPlayed = [];
       this.sessionHistoryList = [];
       this.historyCursor = -1;
-      this.currentStream = null;
       this.filters = { ...DEFAULT_WAVE_FILTERS };
       this.coldStartDone = false;
       this.currentLiked = false;
@@ -746,7 +748,9 @@ class OuWaveContentApp {
   }
 
   private async fetchCandidates(): Promise<ScTrack[]> {
-    const signal = this.ensurePlayer().getCurrentAbortSignal();
+    this.fetchAbort?.abort();
+    this.fetchAbort = new AbortController();
+    const signal = this.fetchAbort.signal;
     const candidates: ScTrack[] = [];
 
     // Ensure client_id is available (passively captured from SC)
@@ -854,17 +858,6 @@ class OuWaveContentApp {
       recentTracks: recent,
       queueSize: 25,
     });
-    void this.preloadNextStream();
-  }
-
-  private async preloadNextStream(): Promise<void> {
-    const next = this.queue[0];
-    if (!next) return;
-    if (this.hotCache.getPreloadedNext()?.track.id === next.id) return;
-    const resolved = await resolveTrackStream(next, this.session);
-    if (resolved) {
-      this.hotCache.setPreloadedNext(resolved);
-    }
   }
 
   private async applyTrackWeights(
@@ -902,11 +895,10 @@ class OuWaveContentApp {
   }
 
   private async finalizeCurrentTrackScoring(): Promise<void> {
-    if (!this.currentTrack || !this.player) return;
-    const stats = this.player.getListenedStats();
-    // In taste-only mode, ONLY explicit Like (👍) / Dislike (👎) buttons modify weights!
+    if (!this.currentTrack) return;
+    const durSec = this.duration > 0 ? this.duration : Math.max(this.currentTrack.duration / 1000, 1);
     if (!this.tasteOnlyMode) {
-      const delta = scorePlaybackEnd(stats.listenedSeconds, stats.durationSeconds);
+      const delta = scorePlaybackEnd(this.waveListenedSeconds, durSec);
       if (delta.artistDelta !== 0 || delta.genreTagDelta !== 0 || delta.cooldownMs > 0) {
         await this.applyTrackWeights(
           this.currentTrack,
@@ -918,7 +910,7 @@ class OuWaveContentApp {
       }
     }
     await recordListenEvent({
-      seconds: stats.listenedSeconds,
+      seconds: this.waveListenedSeconds,
       artist: this.currentTrack.user?.username ?? '',
       genre: normalizeGenre(this.currentTrack.genre, this.currentTrack.tag_list),
       source: 'wave',
@@ -938,9 +930,8 @@ class OuWaveContentApp {
       if (!this.tasteOnlyMode) {
         await this.applyTrackWeights(this.currentTrack, 2, 1, 48 * 60 * 60 * 1000, 'finished');
       }
-      const st = this.player?.getListenedStats();
       await recordListenEvent({
-        seconds: st?.listenedSeconds ?? this.currentTrack.duration / 1000,
+        seconds: this.waveListenedSeconds || this.currentTrack.duration / 1000,
         artist: this.currentTrack.user?.username ?? '',
         genre: normalizeGenre(this.currentTrack.genre, this.currentTrack.tag_list),
         source: 'wave',
@@ -949,61 +940,61 @@ class OuWaveContentApp {
     await this.playNext(true);
   }
 
-  private async activateStream(stream: ResolvedTrackStream, pushToHistory: boolean): Promise<void> {
-    const player = this.ensurePlayer();
-    // Mutual pause native SC player
-    this.postToMain({ type: 'PAUSE_NATIVE' });
-
-    this.currentTrack = stream.track;
-    this.currentStream = stream;
+  private async activateTrack(track: ScTrack, pushToHistory: boolean): Promise<void> {
+    this.currentTrack = track;
     this.waveOwnsBottomBar = true;
     this.rewardedSeekOrReplay = false;
+    this.waveMaxTime = 0;
+    this.waveListenedSeconds = 0;
+    this.waveLastTick = null;
+    this.currentTime = 0;
+    this.duration = (track.duration ?? 0) / 1000;
+    this.buffered = 0;
     this.loading = true;
 
-    // Immediately record the started track into local session history (dedup within 60s)
     if (pushToHistory) {
       const top = this.sessionHistoryList[0];
       const now = Date.now();
-      if (!top || top.trackId !== stream.track.id || now - top.playedAt > 60_000) {
+      if (!top || top.trackId !== track.id || now - top.playedAt > 60_000) {
         const histItem: SessionHistoryItem = {
-          trackId: stream.track.id,
-          title: stream.track.title,
-          artist: stream.track.user?.username ?? '',
-          artistId: stream.track.user_id,
-          artworkUrl: stream.track.artwork_url || stream.track.user?.avatar_url || '',
-          permalinkUrl: stream.track.permalink_url,
-          artistUrl: stream.track.user?.permalink_url ?? '',
-          duration: stream.track.duration,
+          trackId: track.id,
+          title: track.title,
+          artist: track.user?.username ?? '',
+          artistId: track.user_id,
+          artworkUrl: track.artwork_url || track.user?.avatar_url || '',
+          permalinkUrl: track.permalink_url,
+          artistUrl: track.user?.permalink_url ?? '',
+          duration: track.duration,
           playedAt: now,
-          genre: normalizeGenre(stream.track.genre, stream.track.tag_list),
+          genre: normalizeGenre(track.genre, track.tag_list),
         };
         await pushSessionHistory(histItem);
         this.sessionHistoryList = [histItem, ...this.sessionHistoryList].slice(0, 200);
-        this.pushWaveHistoryToSc(stream.track, now);
       }
     }
 
-    const hist = await getTrackHistoryRecord(stream.track.id);
+    const hist = await getTrackHistoryRecord(track.id);
     this.currentLiked = Boolean(hist?.liked);
     this.recentPlayed.push({
-      artistId: stream.track.user_id,
-      genre: normalizeGenre(stream.track.genre),
-      trackId: stream.track.id,
+      artistId: track.user_id,
+      genre: normalizeGenre(track.genre, track.tag_list),
+      trackId: track.id,
     });
     if (this.recentPlayed.length > 20) this.recentPlayed.shift();
 
     this.renderWave();
-    void this.loadWaveLyrics(stream.track);
+    void this.loadWaveLyrics(track);
     void extractArtworkPalette(
-      upgradeArtworkUrl(stream.track.artwork_url || stream.track.user?.avatar_url, 't300x300'),
+      upgradeArtworkUrl(track.artwork_url || track.user?.avatar_url, 't300x300'),
     ).then((pal) => {
-      if (this.currentTrack?.id === stream.track.id) {
+      if (this.currentTrack?.id === track.id) {
         this.currentPalette = pal;
         this.renderWave();
       }
     });
 
-    await player.loadStream(stream, true);
+    // Play natively inside SoundCloud's own player -> REAL /you/history, REAL Your Playback, REAL mobile sync!
+    this.postToMain({ type: 'PLAY_IN_NATIVE', track });
   }
 
   private async handleTogglePlay(): Promise<void> {
@@ -1011,29 +1002,19 @@ class OuWaveContentApp {
       await this.playNext(true);
       return;
     }
-    const player = this.ensurePlayer();
-    if (this.playing) {
-      player.pause();
-    } else {
-      // Mutual pause native SC player when resuming My Wave
+    if (!this.waveOwnsBottomBar) {
       this.waveOwnsBottomBar = true;
-      this.postToMain({ type: 'PAUSE_NATIVE' });
-      // Reward replay if restarted near the end (disabled in taste-only mode)
-      const st = player.getListenedStats();
-      if (
-        !this.tasteOnlyMode &&
-        st.durationSeconds > 0 &&
-        player.audio.currentTime < 2 &&
-        st.maxTime > st.durationSeconds * 0.8
-      ) {
-        const d = scoreReplay(this.rewardedSeekOrReplay);
-        if (d.artistDelta > 0) {
-          this.rewardedSeekOrReplay = true;
-          await this.applyTrackWeights(this.currentTrack, d.artistDelta, d.genreTagDelta);
-        }
-      }
-      await player.play();
+      await this.activateTrack(this.currentTrack, false);
+      return;
     }
+    if (!this.playing && !this.tasteOnlyMode && this.duration > 0 && this.currentTime < 2 && this.waveMaxTime > this.duration * 0.8) {
+      const d = scoreReplay(this.rewardedSeekOrReplay);
+      if (d.artistDelta > 0) {
+        this.rewardedSeekOrReplay = true;
+        await this.applyTrackWeights(this.currentTrack, d.artistDelta, d.genreTagDelta);
+      }
+    }
+    this.postToMain({ type: 'TOGGLE_NATIVE_PLAY' });
   }
 
   private async playNext(fromEnd: boolean): Promise<void> {
@@ -1041,19 +1022,13 @@ class OuWaveContentApp {
       await this.finalizeCurrentTrackScoring();
     }
 
-    // Store current stream in hot 3-slot LRU before moving forward (zero extra network calls)
-    if (this.currentStream && this.historyCursor === -1) {
-      this.hotCache.putPrevious(this.currentStream);
-    }
-
-    // If stepping forward inside session history
     if (this.historyCursor > 0) {
       this.historyCursor -= 1;
       const target = this.sessionHistoryList[this.historyCursor];
       if (target) {
-        const resolved = await this.hotCache.resolveHistoryItem(target);
-        if (resolved) {
-          await this.activateStream(resolved, false);
+        const fetched = await fetchTrackById(target.trackId, this.session);
+        if (fetched) {
+          await this.activateTrack(fetched, false);
           return;
         }
       }
@@ -1069,29 +1044,16 @@ class OuWaveContentApp {
       return;
     }
 
-    let nextStream: ResolvedTrackStream | null = null;
-    while (this.queue.length > 0 && !nextStream) {
-      const candidate = this.queue.shift()!;
-      const preloaded = this.hotCache.consumePreloadedNext(candidate.id);
-      nextStream = preloaded ?? (await resolveTrackStream(candidate, this.session));
-    }
-
-    if (!nextStream) {
-      this.showStatus('Не удалось получить поток — обновляю очередь…', 3000);
-      await this.rebuildQueue();
-      return;
-    }
-
-    await this.activateStream(nextStream, true);
-    void this.preloadNextStream();
+    const nextTrack = this.queue.shift()!;
+    await this.activateTrack(nextTrack, true);
   }
 
   private async playPrevious(): Promise<void> {
-    if (this.player && this.player.audio.currentTime > 5) {
-      this.player.seekTo(0);
-      if (!this.tasteOnlyMode) {
+    if (this.currentTime > 5) {
+      this.seekNative(0);
+      if (!this.tasteOnlyMode && this.currentTrack) {
         const d = scoreReplay(this.rewardedSeekOrReplay);
-        if (d.artistDelta > 0 && this.currentTrack) {
+        if (d.artistDelta > 0) {
           this.rewardedSeekOrReplay = true;
           await this.applyTrackWeights(this.currentTrack, d.artistDelta, d.genreTagDelta);
         }
@@ -1106,15 +1068,15 @@ class OuWaveContentApp {
     this.loading = true;
     this.renderWave();
 
-    const resolved = await this.hotCache.resolveHistoryItem(item);
-    if (!resolved) {
+    const fetched = await fetchTrackById(item.trackId, this.session);
+    if (!fetched) {
       this.loading = false;
       this.showStatus('Не удалось загрузить трек из истории');
       return;
     }
 
     this.historyCursor = nextIdx;
-    await this.activateStream(resolved, false);
+    await this.activateTrack(fetched, false);
   }
 
   private async handleToggleLike(): Promise<void> {
@@ -1191,7 +1153,6 @@ class OuWaveContentApp {
 
   private handleEqChange = async (next: EqualizerSettings): Promise<void> => {
     this.eqSettings = next;
-    this.player?.updateEqSettings(next);
     this.postToMain({ type: 'SET_EQ_SETTINGS', settings: next });
     this.renderEq();
     await setEqualizerSettings(next);
@@ -1692,12 +1653,6 @@ class OuWaveContentApp {
     };
   }
 
-  private handleChangeFx(fx: WaveAudioFx): void {
-    this.audioFx = fx;
-    this.ensurePlayer().applyAudioFx(fx);
-    this.renderWave();
-  }
-
   private renderKaraoke(): void {
     if (!this.karaokeMountRoot || !this.karaokeHost?.isConnected) return;
     const t = this.karaokeTarget;
@@ -1732,15 +1687,7 @@ class OuWaveContentApp {
           if (isWave) void this.playNext(false);
           else document.querySelector<HTMLButtonElement>('.playControls .skipControl__next')?.click();
         }}
-        onSeek={(sec) => {
-          if (isWave) {
-            this.player?.seekTo(sec);
-          } else {
-            this.postToMain({ type: 'SEEK_NATIVE', seconds: sec });
-            this.nativeKaraokeTime = sec;
-            this.renderKaraoke();
-          }
-        }}
+        onSeek={(sec) => this.seekNative(sec)}
         onClose={() => {
           this.karaokeOpen = false;
           this.stopNativeKaraokeTimer();
@@ -1783,67 +1730,7 @@ class OuWaveContentApp {
 
   private syncBottomBar(): void {
     const owns = this.waveOwnsBottomBar && Boolean(this.currentTrack);
-    this.bottomSync.sync(
-      {
-        track: this.currentTrack,
-        playing: this.playing,
-        liked: this.tasteOnlyMode ? false : this.currentLiked,
-        currentTime: this.currentTime,
-        duration: this.duration,
-        volume: this.player?.getVolume() ?? readSoundCloudVolume(),
-        muted: this.player?.isMuted() ?? false,
-      },
-      owns,
-    );
-
-    if (owns) {
-      this.trackPageSync.syncTrackHero({
-        track: this.currentTrack,
-        active: true,
-        playing: this.playing,
-        liked: this.tasteOnlyMode ? false : this.currentLiked,
-        currentTime: this.currentTime,
-        duration: this.duration,
-      });
-    } else {
-      // Also mirror SoundCloud's native bottom player onto the track page card if webiIframe shows 0:00!
-      const pageMeta = readTrackPageMeta();
-      const bottomMeta = readBottomPlayerMeta();
-      const sameNativeTrack = Boolean(
-        pageMeta &&
-          bottomMeta &&
-          pageMeta.title.trim().toLowerCase() === bottomMeta.title.trim().toLowerCase(),
-      );
-      const nativeTime = this.nativeKaraokeTime || this.readBottomTimelineSeconds();
-      const nativeDur = this.nativeKaraokeDuration || this.readBottomTimelineTotalSeconds();
-      const nativeBtnPlaying = Boolean(
-        document.querySelector('.playControls .playControl.playing'),
-      );
-      if (sameNativeTrack && (nativeTime > 0 || nativeBtnPlaying)) {
-        const fakeTrack: ScTrack = {
-          id: 0,
-          title: bottomMeta!.title,
-          user_id: 0,
-          user: { id: 0, username: bottomMeta!.artist },
-          duration: Math.round(nativeDur * 1000),
-          permalink_url: location.href,
-        };
-        this.trackPageSync.syncTrackHero({
-          track: fakeTrack,
-          matchByTitle: true,
-          active: true,
-          playing: this.nativePlaying || nativeBtnPlaying,
-          liked: Boolean(
-            document.querySelector('.playControls .playbackSoundBadge__like.sc-button-selected'),
-          ),
-          currentTime: nativeTime,
-          duration: nativeDur,
-        });
-      } else {
-        this.trackPageSync.release();
-      }
-    }
-
+    // SoundCloud's own native player bar & track page hero are 100% live now — just keep Lyrics & PiP buttons synced!
     const showBottomLyrics = owns
       ? Boolean(this.waveLyrics)
       : Boolean(this.bottomNativeLyrics);
@@ -1855,52 +1742,6 @@ class OuWaveContentApp {
     if (this.pipPlayer.isOpen()) {
       this.pipPlayer.update(this.buildPipState());
     }
-  }
-
-  private syncWaveHistoryToMain(): void {
-    const entries = this.waveHistoryFull.slice(0, 40).map((item) => ({
-      played_at: item.playedAt,
-      track_id: item.track.id,
-      track_urn: `soundcloud:tracks:${item.track.id}`,
-      track: item.track,
-    }));
-    this.postToMain({ type: 'SET_WAVE_HISTORY_ENTRIES', entries });
-  }
-
-  private pushWaveHistoryToSc(track: ScTrack, playedAt: number): void {
-    this.waveHistoryFull = [
-      { playedAt, track },
-      ...this.waveHistoryFull.filter((e) => e.track.id !== track.id),
-    ].slice(0, 40);
-    this.syncWaveHistoryToMain();
-  }
-
-  private async hydrateWaveHistoryForSc(): Promise<void> {
-    if (this.historyHydrated || !this.session.clientId) return;
-    if (this.sessionHistoryList.length === 0) return;
-    this.historyHydrated = true;
-    const recent = this.sessionHistoryList.slice(0, 25);
-    const tracks = await fetchTracksByIds(
-      recent.map((r) => r.trackId),
-      this.session,
-    );
-    if (tracks.length === 0) return;
-    const byId = new Map<number, ScTrack>();
-    for (const t of tracks) byId.set(t.id, t);
-    const merged: { playedAt: number; track: ScTrack }[] = [...this.waveHistoryFull];
-    const existingIds = new Set(merged.map((e) => e.track.id));
-    for (const row of recent) {
-      if (existingIds.has(row.trackId)) continue;
-      const full = byId.get(row.trackId);
-      if (full) {
-        merged.push({ playedAt: row.playedAt, track: full });
-        existingIds.add(row.trackId);
-      }
-    }
-    this.waveHistoryFull = merged
-      .sort((a, b) => b.playedAt - a.playedAt)
-      .slice(0, 40);
-    this.syncWaveHistoryToMain();
   }
 
   private renderWave(): void {
@@ -1920,36 +1761,34 @@ class OuWaveContentApp {
         currentTime={this.currentTime}
         duration={this.duration}
         buffered={this.buffered}
-        volume={this.player?.getVolume() ?? 0.85}
-        muted={this.player?.isMuted() ?? false}
+        volume={this.waveVolume}
+        muted={this.waveMuted}
         filters={this.filters}
         palette={this.currentPalette}
         statusMessage={this.statusMessage}
         syncPulse={this.syncPulse}
         hasLyrics={Boolean(this.waveLyrics)}
         tasteOnlyMode={this.tasteOnlyMode}
-        audioFx={this.audioFx}
-        getAudioBands={() =>
-          this.player?.getAudioBands() ?? { bass: 0, mid: 0, treble: 0, beat: 0 }
-        }
+        getAudioBands={() => ({ bass: 0, mid: 0, treble: 0, beat: 0 })}
         onTogglePlay={() => void this.handleTogglePlay()}
         onPrev={() => void this.playPrevious()}
         onNext={() => void this.playNext(false)}
-        onSeek={(sec) => this.player?.seekTo(sec)}
+        onSeek={(sec) => this.seekNative(sec)}
         onVolume={(v) => {
-          this.ensurePlayer().setVolume(v);
+          this.waveVolume = v;
+          this.waveMuted = v === 0;
+          this.postToMain({ type: 'SET_NATIVE_VOLUME', volume: v });
           this.renderWave();
         }}
         onToggleMute={() => {
-          const p = this.ensurePlayer();
-          p.setMuted(!p.isMuted());
+          this.waveMuted = !this.waveMuted;
+          this.postToMain({ type: 'SET_NATIVE_MUTED', muted: this.waveMuted });
           this.renderWave();
         }}
         onToggleLike={() => void this.handleToggleLike()}
         onDislike={() => void this.handleDislike()}
         onOpenLyrics={() => void this.openLyricsFromContext()}
         onTogglePip={() => void this.handleTogglePip()}
-        onChangeFx={(fx) => this.handleChangeFx(fx)}
         onChangeFilters={(f) => void this.handleChangeFilters(f)}
       />,
       this.waveMountRoot,

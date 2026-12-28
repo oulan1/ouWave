@@ -3,33 +3,9 @@ import type {
   ListenEventRecord,
   ListeningStatsPeriod,
   ListeningStatsSummary,
-  SpeedPresetId,
-  WaveAudioFx,
 } from './types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-export function clampPlaybackRate(rate: number): number {
-  if (!Number.isFinite(rate)) return 1.0;
-  return Math.max(0.8, Math.min(1.25, Math.round(rate * 100) / 100));
-}
-
-export function clampReverbMix(mix: number): number {
-  if (!Number.isFinite(mix)) return 0;
-  return Math.max(0, Math.min(0.6, Math.round(mix * 100) / 100));
-}
-
-export function getSpeedPresetFx(preset: Exclude<SpeedPresetId, 'custom'>): WaveAudioFx {
-  switch (preset) {
-    case 'slowed-reverb':
-      return { preset, playbackRate: 0.84, preservesPitch: false, reverbMix: 0.34 };
-    case 'nightcore':
-      return { preset, playbackRate: 1.22, preservesPitch: false, reverbMix: 0 };
-    case 'normal':
-    default:
-      return { preset: 'normal', playbackRate: 1.0, preservesPitch: true, reverbMix: 0 };
-  }
-}
 
 export function computePeriodStats(
   events: ListenEventRecord[],

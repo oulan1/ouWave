@@ -1,35 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import {
-  clampPlaybackRate,
-  clampReverbMix,
-  computeListeningStats,
-  getSpeedPresetFx,
-} from '../src/shared/stats';
+import { computeListeningStats } from '../src/shared/stats';
 import type { ListenEventRecord } from '../src/shared/types';
 
-describe('listening stats & speed/pitch FX helpers', () => {
-  it('clamps playbackRate to [0.8, 1.25] and reverbMix to [0, 0.6]', () => {
-    expect(clampPlaybackRate(0.5)).toBe(0.8);
-    expect(clampPlaybackRate(1.8)).toBe(1.25);
-    expect(clampPlaybackRate(0.92)).toBe(0.92);
-    expect(clampReverbMix(-1)).toBe(0);
-    expect(clampReverbMix(2)).toBe(0.6);
-
-    expect(getSpeedPresetFx('slowed-reverb')).toMatchObject({
-      playbackRate: 0.84,
-      preservesPitch: false,
-    });
-    expect(getSpeedPresetFx('nightcore')).toMatchObject({
-      playbackRate: 1.22,
-      preservesPitch: false,
-    });
-    expect(getSpeedPresetFx('normal')).toMatchObject({
-      playbackRate: 1.0,
-      preservesPitch: true,
-      reverbMix: 0,
-    });
-  });
-
+describe('listening stats', () => {
   it('aggregates weekly and monthly listening stats with favorite hour and top genres/artists', () => {
     const now = Date.UTC(2026, 11, 28, 15, 0, 0);
     const day = 24 * 60 * 60 * 1000;

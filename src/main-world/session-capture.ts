@@ -92,65 +92,6 @@ function looksLikeMeUrl(rawUrl: string): boolean {
   }
 }
 
-export interface WavePlayHistoryEntry {
-  played_at: number;
-  track_id: number;
-  track_urn: string;
-  track: ScTrack;
-}
-
-const PLAY_HISTORY_RE = /api-v2\.soundcloud\.com\/me\/play-history(?:\/tracks)?(?:\?|$)/;
-
-function isFirstPagePlayHistoryUrl(rawUrl: string): boolean {
-  if (!PLAY_HISTORY_RE.test(rawUrl)) return false;
-  try {
-    const u = new URL(rawUrl, location.origin);
-    return !u.searchParams.has('offset');
-  } catch {
-    return !rawUrl.includes('offset=');
-  }
-}
-
-function mergePlayHistoryPayload(
-  rawJson: unknown,
-  extras: WavePlayHistoryEntry[],
-): unknown {
-  if (!rawJson || typeof rawJson !== 'object' || extras.length === 0) return rawJson;
-  const obj = rawJson as {
-    collection?: {
-      played_at?: number;
-      track_id?: number;
-      track_urn?: string;
-      track?: { id?: number };
-    }[];
-  };
-  if (!Array.isArray(obj.collection)) return rawJson;
-
-  const byId = new Map<
-    number,
-    { played_at?: number; track_id?: number; track_urn?: string; track?: { id?: number } }
-  >();
-  for (const row of obj.collection) {
-    const id = row?.track_id ?? row?.track?.id;
-    if (typeof id === 'number') byId.set(id, row);
-  }
-  for (const extra of extras) {
-    const existing = byId.get(extra.track_id);
-    if (!existing || extra.played_at > (existing.played_at ?? 0)) {
-      byId.set(extra.track_id, {
-        played_at: extra.played_at,
-        track_id: extra.track_id,
-        track_urn: extra.track_urn,
-        track: extra.track,
-      });
-    }
-  }
-  const merged = [...byId.values()].sort(
-    (a, b) => (b.played_at ?? 0) - (a.played_at ?? 0),
-  );
-  return { ...obj, collection: merged };
-}
-
 export class SessionCapture {
   private session: SessionInfo = {
     clientId: null,
@@ -160,7 +101,6 @@ export class SessionCapture {
   private listener: SessionListener;
   private onTracksSeen?: TracksSeenListener;
   private onNativeLike?: NativeLikeListener;
-  private waveHistoryEntries: WavePlayHistoryEntry[] = [];
   private installed = false;
   private lastSerialized = '';
 
@@ -171,10 +111,6 @@ export class SessionCapture {
     this.listener = listener;
     this.onTracksSeen = opts?.onTracksSeen;
     this.onNativeLike = opts?.onNativeLike;
-  }
-
-  setWaveHistoryEntries(entries: WavePlayHistoryEntry[]): void {
-    this.waveHistoryEntries = Array.isArray(entries) ? entries.slice(0, 40) : [];
   }
 
   getSession(): SessionInfo {
@@ -274,35 +210,6 @@ export class SessionCapture {
         }
       }
 
-      // Merge genuine My Wave listens directly into SoundCloud's native GET /me/play-history/tracks
-      const reqMethod = (
-        init?.method ??
-        (input instanceof Request ? input.method : 'GET')
-      ).toUpperCase();
-      if (
-        reqMethod === 'GET' &&
-        response.ok &&
-        self.waveHistoryEntries.length > 0 &&
-        isFirstPagePlayHistoryUrl(urlStr)
-      ) {
-        try {
-          const ct = response.headers.get('content-type') ?? '';
-          if (ct.includes('json')) {
-            const json = await response.clone().json();
-            const merged = mergePlayHistoryPayload(json, self.waveHistoryEntries);
-            const headers = new Headers(response.headers);
-            headers.delete('content-length');
-            return new Response(JSON.stringify(merged), {
-              status: response.status,
-              statusText: response.statusText,
-              headers,
-            });
-          }
-        } catch {
-          // Return original response untouched on any error
-        }
-      }
-
       if (looksLikeMeUrl(urlStr) && response.ok) {
         try {
           const clone = response.clone();
@@ -337,77 +244,10 @@ export class SessionCapture {
       return response;
     };
 
-    // Wrap XMLHttpRequest passively + merge My Wave plays synchronously before SC reads response
+    // Wrap XMLHttpRequest passively
     const origOpen = XMLHttpRequest.prototype.open;
     const origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
     const xhrUrls = new WeakMap<XMLHttpRequest, string>();
-    const playHistoryXhrs = new WeakSet<XMLHttpRequest>();
-    const mergedCache = new WeakMap<XMLHttpRequest, string>();
-
-    const textDesc = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'responseText');
-    const respDesc = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'response');
-
-    const getMergedForXhr = (xhr: XMLHttpRequest, raw: string): string => {
-      const cached = mergedCache.get(xhr);
-      if (cached !== undefined) return cached;
-      if (self.waveHistoryEntries.length === 0) return raw;
-      try {
-        const parsed = JSON.parse(raw);
-        const merged = JSON.stringify(
-          mergePlayHistoryPayload(parsed, self.waveHistoryEntries),
-        );
-        mergedCache.set(xhr, merged);
-        return merged;
-      } catch {
-        return raw;
-      }
-    };
-
-    if (textDesc?.get) {
-      const origTextGet = textDesc.get;
-      Object.defineProperty(XMLHttpRequest.prototype, 'responseText', {
-        configurable: true,
-        enumerable: textDesc.enumerable ?? true,
-        get() {
-          const raw = origTextGet.call(this);
-          if (
-            playHistoryXhrs.has(this) &&
-            this.readyState === 4 &&
-            this.status >= 200 &&
-            this.status < 300 &&
-            typeof raw === 'string'
-          ) {
-            return getMergedForXhr(this, raw);
-          }
-          return raw;
-        },
-      });
-    }
-
-    if (respDesc?.get) {
-      const origRespGet = respDesc.get;
-      Object.defineProperty(XMLHttpRequest.prototype, 'response', {
-        configurable: true,
-        enumerable: respDesc.enumerable ?? true,
-        get() {
-          const raw = origRespGet.call(this);
-          if (
-            playHistoryXhrs.has(this) &&
-            this.readyState === 4 &&
-            this.status >= 200 &&
-            this.status < 300
-          ) {
-            if (typeof raw === 'string') {
-              return getMergedForXhr(this, raw);
-            }
-            if (raw && typeof raw === 'object' && this.responseType === 'json') {
-              return mergePlayHistoryPayload(raw, self.waveHistoryEntries);
-            }
-          }
-          return raw;
-        },
-      });
-    }
 
     XMLHttpRequest.prototype.open = function patchedOpen(
       this: XMLHttpRequest,
@@ -440,12 +280,6 @@ export class SessionCapture {
           },
           { once: true },
         );
-      } else if (
-        method.toUpperCase() === 'GET' &&
-        isFirstPagePlayHistoryUrl(urlStr)
-      ) {
-        playHistoryXhrs.add(this);
-        mergedCache.delete(this);
       }
 
       origOpen.call(this, method, url, async ?? true, username ?? null, password ?? null);

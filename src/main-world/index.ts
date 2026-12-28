@@ -1,7 +1,8 @@
 import { SourceBufferTrimmer } from './source-buffer-trimmer';
 import { SessionCapture } from './session-capture';
 import { NativeEqBridge } from './native-eq-bridge';
-import type { EqualizerSettings, MemoryStats } from '../shared/types';
+import { playTrackInNativeSc } from './native-player-controller';
+import type { EqualizerSettings, MemoryStats, ScTrack } from '../shared/types';
 
 declare global {
   interface Window {
@@ -22,6 +23,7 @@ if (!window.__ouwaveMainInstalled) {
   const isTopFrame = window === window.top;
   let lastEqSettings: EqualizerSettings | null = null;
   let lastRamOpt = true;
+  let waveStartingUntil = 0;
 
   const postToContent = (payload: Record<string, unknown>, mirrorToTop = false): void => {
     const msg = { source: 'ouwave-main', fromIframe: !isTopFrame, ...payload };
@@ -69,10 +71,10 @@ if (!window.__ouwaveMainInstalled) {
   );
   sessionCapture.install();
 
-  // 3. Safe native player EQ bridge (MSE + progressive SC CDN + Web Audio crossfade) + mutual pause
+  // 3. Safe native player EQ bridge (MSE + Web Audio crossfade) + native play-state telemetry
   const eqBridge = new NativeEqBridge(
     (status) => postToContent({ type: 'NATIVE_EQ_STATUS', status }, true),
-    () => postToContent({ type: 'NATIVE_PLAYING' }, true),
+    () => postToContent({ type: 'NATIVE_PLAYING', programmatic: Date.now() < waveStartingUntil }, true),
     (info) => postToContent({ type: 'NATIVE_PLAY_STATE', info }, true),
   );
   eqBridge.install();
@@ -138,9 +140,30 @@ if (!window.__ouwaveMainInstalled) {
         trimmer.setEnabled(lastRamOpt);
         forwardToIframes({ type: 'SET_RAM_OPT', enabled: lastRamOpt });
         break;
-      case 'SET_WAVE_HISTORY_ENTRIES':
-        if (Array.isArray(data.entries)) {
-          sessionCapture.setWaveHistoryEntries(data.entries as never[]);
+      case 'PLAY_IN_NATIVE': {
+        if (!isTopFrame) break;
+        const track = data.track as ScTrack | undefined;
+        if (track && track.id && track.permalink_url) {
+          waveStartingUntil = Date.now() + 5500;
+          void playTrackInNativeSc(track).then((ok) => {
+            postToContent({ type: 'PLAY_IN_NATIVE_RESULT', trackId: track.id, ok });
+          });
+        }
+        break;
+      }
+      case 'TOGGLE_NATIVE_PLAY':
+        eqBridge.toggleNativePlayPause();
+        break;
+      case 'SET_NATIVE_VOLUME':
+        if (typeof data.volume === 'number') {
+          eqBridge.setNativeVolume(data.volume);
+          forwardToIframes({ type: 'SET_NATIVE_VOLUME', volume: data.volume });
+        }
+        break;
+      case 'SET_NATIVE_MUTED':
+        if (typeof data.muted === 'boolean') {
+          eqBridge.setNativeMuted(data.muted);
+          forwardToIframes({ type: 'SET_NATIVE_MUTED', muted: data.muted });
         }
         break;
       case 'SET_EQ_SETTINGS':

@@ -173,22 +173,6 @@ export const STORAGE_KEYS = {
   updateCache: 'ouwave_update_cache',
 } as const;
 
-export type SpeedPresetId = 'normal' | 'slowed-reverb' | 'nightcore' | 'custom';
-
-export interface WaveAudioFx {
-  preset: SpeedPresetId;
-  playbackRate: number; // 0.80 .. 1.25
-  preservesPitch: boolean;
-  reverbMix: number; // 0 .. 0.6
-}
-
-export const DEFAULT_WAVE_FX: WaveAudioFx = {
-  preset: 'normal',
-  playbackRate: 1.0,
-  preservesPitch: true,
-  reverbMix: 0,
-};
-
 export interface ListenEventRecord {
   id?: number;
   ts: number;
