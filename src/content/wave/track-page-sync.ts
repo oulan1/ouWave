@@ -34,27 +34,6 @@ const PIP_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" str
 const TIME_LEAF_RE = /^\d{1,2}:\d{2}$/;
 
 const TRACK_SYNC_CSS = `
-  .ouwave-wf-overlay {
-    position: absolute !important;
-    left: 0;
-    top: 0;
-    height: 100%;
-    display: block !important;
-    visibility: visible !important;
-    background: linear-gradient(90deg, rgba(255, 85, 0, 0.22), rgba(255, 85, 0, 0.42));
-    border-right: 2.5px solid #ff5500;
-    box-shadow: 0 0 12px rgba(255, 85, 0, 0.85);
-    pointer-events: none !important;
-    z-index: 9999 !important;
-    transition: width 0.14s linear;
-  }
-  .ouwave-wf-overlay.playing {
-    animation: ouwave-wf-pulse 1.6s ease-in-out infinite;
-  }
-  @keyframes ouwave-wf-pulse {
-    0%, 100% { box-shadow: 0 0 8px rgba(255, 85, 0, 0.55); }
-    50% { box-shadow: 0 0 14px rgba(255, 85, 0, 0.95); }
-  }
   .ouwave-lyrics-sidebar-btn {
     width: 100%;
     height: 40px;
@@ -432,29 +411,7 @@ export class TrackPageSync {
         waveform.addEventListener('click', this.onWaveformClickCapture, true);
       }
       this.attachedCanvas = canvasEl;
-      const view = doc.defaultView ?? window;
-      if (view.getComputedStyle(waveform).position === 'static') {
-        waveform.style.position = 'relative';
-      }
-      let overlay = waveform.querySelector<HTMLElement>('.ouwave-wf-overlay');
-      if (!overlay) {
-        overlay = doc.createElement('div');
-        overlay.className = 'ouwave-wf-overlay';
-        waveform.appendChild(overlay);
-      }
-      overlay.classList.toggle('playing', params.playing);
-
-      const containerRect = waveform.getBoundingClientRect();
-      const targetRect = canvasEl.getBoundingClientRect();
-      const offsetLeft = Math.max(0, targetRect.left - containerRect.left);
-      const offsetTop = Math.max(0, targetRect.top - containerRect.top);
-      const ratio =
-        this.duration > 0 ? Math.max(0, Math.min(1, params.currentTime / this.duration)) : 0;
-
-      overlay.style.left = `${Math.round(offsetLeft)}px`;
-      overlay.style.top = `${Math.round(offsetTop)}px`;
-      overlay.style.height = `${Math.max(24, Math.round(targetRect.height))}px`;
-      overlay.style.width = `${(targetRect.width * ratio).toFixed(1)}px`;
+      waveform.querySelector('.ouwave-wf-overlay')?.remove();
     }
   }
 
