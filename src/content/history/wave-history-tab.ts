@@ -1,3 +1,4 @@
+import { findExternalArtwork } from '../../shared/artwork-fallback';
 import type { SessionHistoryItem } from '../../shared/types';
 import type { SiteTheme } from '../theme';
 
@@ -271,7 +272,14 @@ export class WaveHistoryTab {
   private wrap: HTMLDivElement | null = null;
   private hiddenSiblings: HTMLElement[] = [];
   private imgObserver: IntersectionObserver | null = null;
-  private imgQueue: { img: HTMLImageElement; url: string; attempt: number }[] = [];
+  private imgQueue: {
+    img: HTMLImageElement;
+    url: string;
+    attempt: number;
+    title: string;
+    artist: string;
+    extTried: boolean;
+  }[] = [];
   private imgInFlight = 0;
   private handlers: WaveHistoryTabHandlers;
 
@@ -280,7 +288,7 @@ export class WaveHistoryTab {
   }
 
   private pumpImageQueue(): void {
-    // Cap parallel sndcdn.com TLS connections to 3 so ISP/DPI doesn't reset bursts
+    // Cap parallel sndcdn.com TLS connections to 3 so bursts aren't dropped
     while (this.imgInFlight < 3 && this.imgQueue.length > 0) {
       const task = this.imgQueue.shift()!;
       if (!task.img.isConnected) continue;
@@ -296,14 +304,28 @@ export class WaveHistoryTab {
       task.img.onerror = () => {
         task.img.style.display = 'none';
         finish();
-        if (task.attempt < 2 && task.img.isConnected) {
-          const delay = task.attempt === 0 ? 600 : 1400;
+        if (!task.extTried && task.attempt >= 1) {
+          // Immediately try Apple Music / Deezer cover fallback on failed SC artwork
+          void findExternalArtwork(task.title, task.artist).then((ext) => {
+            if (ext && task.img.isConnected) {
+              this.imgQueue.push({
+                ...task,
+                url: ext,
+                attempt: 0,
+                extTried: true,
+              });
+              this.pumpImageQueue();
+            }
+          });
+          return;
+        }
+        if (task.attempt < 1 && !task.extTried && task.img.isConnected) {
           window.setTimeout(() => {
             if (task.img.isConnected) {
               this.imgQueue.push({ ...task, attempt: task.attempt + 1 });
               this.pumpImageQueue();
             }
-          }, delay);
+          }, 550);
         }
       };
       task.img.src = task.url;
@@ -500,10 +522,10 @@ export class WaveHistoryTab {
     this.imgQueue = [];
     this.imgInFlight = 0;
     const queuedImgs = new WeakSet<HTMLImageElement>();
-    const enqueueImg = (img: HTMLImageElement, url: string) => {
+    const enqueueImg = (img: HTMLImageElement, url: string, title: string, artist: string, extTried = false) => {
       if (queuedImgs.has(img)) return;
       queuedImgs.add(img);
-      this.imgQueue.push({ img, url, attempt: 0 });
+      this.imgQueue.push({ img, url, attempt: 0, title, artist, extTried });
       this.pumpImageQueue();
     };
     this.imgObserver =
@@ -514,8 +536,16 @@ export class WaveHistoryTab {
                 if (!entry.isIntersecting) continue;
                 const img = entry.target as HTMLImageElement;
                 const url = img.dataset.owSrc;
+                const title = img.dataset.owTitle ?? '';
+                const artist = img.dataset.owArtist ?? '';
                 this.imgObserver?.unobserve(img);
-                if (url) enqueueImg(img, url);
+                if (url) {
+                  enqueueImg(img, url, title, artist);
+                } else {
+                  void findExternalArtwork(title, artist).then((ext) => {
+                    if (ext && img.isConnected) enqueueImg(img, ext, title, artist, true);
+                  });
+                }
               }
             },
             { rootMargin: '180px' },
@@ -538,18 +568,18 @@ export class WaveHistoryTab {
       artWrap.className = 'wh-art-wrap';
       artWrap.innerHTML =
         '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>';
-      if (item.artworkUrl) {
-        const img = document.createElement('img');
-        img.className = 'wh-art';
-        img.alt = '';
-        img.style.display = 'none';
-        img.dataset.owSrc = item.artworkUrl;
-        artWrap.appendChild(img);
-        if (this.imgObserver) {
-          this.imgObserver.observe(img);
-        } else {
-          enqueueImg(img, item.artworkUrl);
-        }
+      const img = document.createElement('img');
+      img.className = 'wh-art';
+      img.alt = '';
+      img.style.display = 'none';
+      img.dataset.owSrc = item.artworkUrl || '';
+      img.dataset.owTitle = item.title || '';
+      img.dataset.owArtist = item.artist || '';
+      artWrap.appendChild(img);
+      if (this.imgObserver) {
+        this.imgObserver.observe(img);
+      } else if (item.artworkUrl) {
+        enqueueImg(img, item.artworkUrl, item.title, item.artist);
       }
 
       const meta = document.createElement('div');

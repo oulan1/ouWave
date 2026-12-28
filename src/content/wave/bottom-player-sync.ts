@@ -1,3 +1,4 @@
+import { findExternalArtwork } from '../../shared/artwork-fallback';
 import type { ScTrack } from '../../shared/types';
 
 export interface BottomPlayerState {
@@ -479,14 +480,30 @@ export class BottomPlayerSync {
           : '';
       const img = badge.querySelector<HTMLImageElement>('.ouwave-badge-art');
       if (img && img.dataset.owTrackId !== String(state.track.id)) {
-        const trackIdStr = String(state.track.id);
+        const trackObj = state.track;
+        const trackIdStr = String(trackObj.id);
         img.dataset.owTrackId = trackIdStr;
         img.dataset.owRetried = '0';
+        img.dataset.owExtTried = '0';
         img.dataset.owFallback = fallbackArt;
         img.onload = () => {
           if (img.dataset.owTrackId === trackIdStr) {
             img.style.display = 'block';
           }
+        };
+        const tryExternalCover = () => {
+          if (img.dataset.owExtTried === '1' || img.dataset.owTrackId !== trackIdStr) {
+            img.style.display = 'none';
+            return;
+          }
+          img.dataset.owExtTried = '1';
+          void findExternalArtwork(trackObj.title, trackObj.user?.username).then((ext) => {
+            if (ext && img.dataset.owTrackId === trackIdStr) {
+              img.src = ext;
+            } else if (img.dataset.owTrackId === trackIdStr) {
+              img.style.display = 'none';
+            }
+          });
         };
         img.onerror = () => {
           if (img.dataset.owTrackId !== trackIdStr) return;
@@ -507,7 +524,7 @@ export class BottomPlayerSync {
             img.src = fb;
             return;
           }
-          img.style.display = 'none';
+          tryExternalCover();
         };
         img.dataset.owPrimary = primaryArt;
         if (primaryArt) {
@@ -516,6 +533,7 @@ export class BottomPlayerSync {
         } else {
           img.removeAttribute('src');
           img.style.display = 'none';
+          tryExternalCover();
         }
       }
 
