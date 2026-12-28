@@ -116,9 +116,9 @@ const BADGE_CSS = `
     margin-left: 9px;
   }
   .ouwave-supporter-badge--dev {
-    width: 24px;
-    height: 24px;
-    margin-left: 8px;
+    width: 30px;
+    height: 30px;
+    margin-left: 9px;
   }
   .ouwave-supporter-badge svg {
     display: block;
