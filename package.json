@@ -1,6 +1,6 @@
 {
   "name": "ouwave",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "description": "Нативная «Моя волна», 10-полосный эквалайзер, оптимизация ОЗУ и русификатор для SoundCloud (Manifest V3)",
   "private": true,
   "type": "module",

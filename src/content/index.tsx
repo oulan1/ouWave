@@ -1,11 +1,13 @@
 import { render } from 'preact';
 import {
   addWeight,
+  applyTasteBaseline,
   applyWeeklyDecayIfDue,
   banTrack,
   getListeningStatsSummary,
   getSessionHistory,
   getSetting,
+  getTasteBaseline,
   getTrackHistoryRecord,
   getWaveDashboardData,
   getWaveFilters,
@@ -17,13 +19,13 @@ import {
   runV101WeightCleanup,
   runV103ColdStartBoost,
   saveWaveFilters,
-  setSetting,
   unbanTrack,
   unmuteArtist,
   upsertTrackHistory,
+  type TasteBaseline,
 } from '../shared/db';
 import { parseTrackTags } from '../shared/filters';
-import { ACTIVITY_PROFILE, normalizeGenre } from '../shared/genres';
+import { ACTIVITY_PROFILE, isDisplayableGenre, normalizeGenre } from '../shared/genres';
 import { HotHistoryCache } from '../shared/lru-history';
 import { buildWaveQueue } from '../shared/recommender';
 import {
@@ -32,6 +34,7 @@ import {
   fetchRelatedTracks,
   fetchTrackById,
   fetchUserLikes,
+  fetchUserTasteTracks,
   resolveTrackById,
   resolveTrackStream,
   searchTracks,
@@ -197,6 +200,8 @@ class OuWaveContentApp {
   private sessionHistoryList: SessionHistoryItem[] = [];
   private recentPlayed: { artistId: number; genre: string; trackId: number }[] = [];
   private coldStartDone = false;
+  private baselineSeedIds: number[] = [];
+  private seedingPromise: Promise<void> | null = null;
   private pendingMemoryResolver: ((s: MemoryStats) => void) | null = null;
   private pendingTrimResolver: ((n: number) => void) | null = null;
   private routeObserverTimer: number | null = null;
@@ -595,7 +600,7 @@ class OuWaveContentApp {
     }
 
     if (msg.type === 'RESET_WAVE') {
-      await resetAllWaveData();
+      await resetAllWaveData({ preserveBaseline: true });
       this.hotCache.clear();
       this.queue = [];
       this.recentPlayed = [];
@@ -605,61 +610,121 @@ class OuWaveContentApp {
       this.filters = { ...DEFAULT_WAVE_FILTERS };
       this.coldStartDone = false;
       this.currentLiked = false;
-      this.showStatus('Волна сброшена', 4000);
+      await this.maybeSeedColdStart(true);
+      this.showStatus('Волна сброшена — лайки и плейлисты сохранены', 4000);
       this.renderWave();
-      void this.rebuildQueue();
+      await this.rebuildQueue();
       return { ok: true };
     }
 
     return null;
   }
 
-  private async maybeSeedColdStart(): Promise<void> {
-    if (this.coldStartDone) return;
-    if (!this.session.clientId) return;
-
-    if (this.session.oauthToken && !this.session.currentUser) {
-      const me = await fetchMe(this.session);
-      if (me) this.session.currentUser = me;
+  private async maybeSeedColdStart(forceRefresh = false): Promise<void> {
+    if (!forceRefresh && this.coldStartDone) return;
+    if (this.seedingPromise) {
+      await this.seedingPromise;
+      if (!forceRefresh) return;
     }
 
-    const alreadySeeded = await getSetting<boolean>('cold_start_seeded', false);
-    if (alreadySeeded) {
+    const run = async () => {
+      if (!this.session.clientId) return;
+
+      if (this.session.oauthToken && !this.session.currentUser) {
+        const me = await fetchMe(this.session);
+        if (me) this.session.currentUser = me;
+      }
+
+      const existingBaseline = await getTasteBaseline();
+      if (existingBaseline && existingBaseline.seedTrackIds.length > 0) {
+        this.baselineSeedIds = existingBaseline.seedTrackIds;
+      }
+
+      const alreadySeeded = await getSetting<boolean>('cold_start_seeded', false);
+      const baselineFresh =
+        existingBaseline && Date.now() - existingBaseline.updatedAt < 24 * 60 * 60 * 1000;
+
+      if (!forceRefresh && alreadySeeded && baselineFresh) {
+        this.coldStartDone = true;
+        return;
+      }
+
+      if (!this.session.currentUser || !this.session.oauthToken) return;
+
+      const taste = await fetchUserTasteTracks(this.session);
+      if (taste.allTracks.length === 0) {
+        if (existingBaseline) this.coldStartDone = true;
+        return;
+      }
+
+      const delta = scoreColdStart();
+      const artistMap = new Map<string, { label: string; weight: number }>();
+      const genreMap = new Map<string, { label: string; weight: number }>();
+      const tagMap = new Map<string, { label: string; weight: number }>();
+
+      const addCap = (
+        map: Map<string, { label: string; weight: number }>,
+        key: string,
+        label: string,
+        amount: number,
+        cap: number,
+      ) => {
+        const prev = map.get(key);
+        const nextW = Math.min(cap, Math.round(((prev?.weight ?? 0) + amount) * 100) / 100);
+        map.set(key, { label: prev?.label || label, weight: nextW });
+      };
+
+      const likedSet = new Set(taste.likedTrackIds);
+      for (const track of taste.allTracks) {
+        const mult = likedSet.has(track.id) ? 1.0 : 0.85;
+        const genre = normalizeGenre(track.genre, track.tag_list);
+        addCap(
+          artistMap,
+          String(track.user_id),
+          track.user?.username ?? '',
+          delta.artistDelta * mult,
+          4.0,
+        );
+        if (genre && isDisplayableGenre(genre)) {
+          addCap(genreMap, genre, genre, delta.genreTagDelta * mult, 5.0);
+        }
+        for (const tag of parseTrackTags(track.tag_list).slice(0, 3)) {
+          addCap(tagMap, tag, tag, delta.genreTagDelta * mult, 3.5);
+        }
+      }
+
+      const baseline: TasteBaseline = {
+        updatedAt: Date.now(),
+        likedTrackIds: taste.likedTrackIds,
+        seedTrackIds: taste.seedTrackIds,
+        artists: [...artistMap.entries()].map(([key, v]) => ({ key, label: v.label, weight: v.weight })),
+        genres: [...genreMap.entries()].map(([key, v]) => ({ key, label: v.label, weight: v.weight })),
+        tags: [...tagMap.entries()].map(([key, v]) => ({ key, label: v.label, weight: v.weight })),
+      };
+
+      this.baselineSeedIds = baseline.seedTrackIds;
+      // When upgrading from an older version that already seeded weights, save baseline without doubling live weights.
+      const replaceWeights = forceRefresh || !alreadySeeded;
+      await applyTasteBaseline(baseline, replaceWeights);
       this.coldStartDone = true;
-      return;
-    }
+    };
 
-    if (!this.session.currentUser || !this.session.oauthToken) return;
-    this.coldStartDone = true;
-    await setSetting('cold_start_seeded', true);
+    const p = run().finally(() => {
+      if (this.seedingPromise === p) this.seedingPromise = null;
+    });
+    this.seedingPromise = p;
+    await p;
+  }
 
-    const likes = await fetchUserLikes(this.session, 80);
-    const delta = scoreColdStart();
-    // Balanced cold-start cap: keeps recommendations relevant without drowning live votes
-    for (const track of likes) {
-      const genre = normalizeGenre(track.genre, track.tag_list);
-      await addWeight(
-        'weights_artists',
-        String(track.user_id),
-        track.user?.username ?? '',
-        delta.artistDelta,
-        4.0,
-      );
-      if (genre) {
-        await addWeight('weights_genres', genre, genre, delta.genreTagDelta, 5.0);
-      }
-      for (const tag of parseTrackTags(track.tag_list).slice(0, 3)) {
-        await addWeight('weights_tags', tag, tag, delta.genreTagDelta, 3.5);
-      }
-      await upsertTrackHistory({
-        trackId: track.id,
-        artistId: track.user_id,
-        genre,
-        playedAt: 0,
-        cooldownUntil: 0,
-        liked: true,
-      });
+  private pickSample<T>(items: T[], count: number): T[] {
+    if (items.length <= count) return [...items];
+    const pool = [...items];
+    const out: T[] = [];
+    while (out.length < count && pool.length > 0) {
+      const idx = Math.floor(Math.random() * pool.length);
+      out.push(pool.splice(idx, 1)[0]);
     }
+    return out;
   }
 
   private async fetchCandidates(): Promise<ScTrack[]> {
@@ -672,44 +737,89 @@ class OuWaveContentApp {
       return [];
     }
 
+    // Ensure baseline tastes from likes & playlists are loaded before picking seeds
+    if (!this.coldStartDone) {
+      await this.maybeSeedColdStart(false);
+    }
+
     const state = await loadScoringState();
+    if (this.baselineSeedIds.length === 0) {
+      const saved = await getTasteBaseline();
+      if (saved?.seedTrackIds?.length) this.baselineSeedIds = saved.seedTrackIds;
+    }
+
     const tasks: Promise<ScTrack[]>[] = [];
 
-    // Priority source: /related from liked or current track
-    const seedIds: number[] = [];
-    if (this.currentTrack) seedIds.push(this.currentTrack.id);
-    for (const id of [...state.likedTrackIds].slice(0, 3)) {
-      if (!seedIds.includes(id)) seedIds.push(id);
+    // Priority source: /related from current track + diverse sample of liked & playlist tracks
+    const allSeedIds = [
+      ...new Set<number>([...this.baselineSeedIds, ...state.likedTrackIds]),
+    ];
+    const chosenSeeds: number[] = [];
+    if (this.currentTrack) chosenSeeds.push(this.currentTrack.id);
+    const seedBudget = this.filters.mood === 'favorite' ? 6 : 5;
+    for (const id of this.pickSample(
+      allSeedIds.filter((id) => !chosenSeeds.includes(id)),
+      Math.max(0, seedBudget - chosenSeeds.length),
+    )) {
+      chosenSeeds.push(id);
     }
-    for (const seedId of seedIds.slice(0, this.filters.mood === 'favorite' ? 3 : 2)) {
+    for (const seedId of chosenSeeds) {
       tasks.push(fetchRelatedTracks(seedId, this.session, 30, signal));
     }
 
-    // Charts by selected genres (or all-music)
+    // Direct liked tracks boost in 'favorite' mode
+    if (this.filters.mood === 'favorite' && this.session.oauthToken) {
+      tasks.push(fetchUserLikes(this.session, 50, signal));
+    }
+
+    // Top positive taste genres from likes/playlists/history (avoid drowning taste in global all-music charts)
+    const topTasteGenres = [...state.genreWeights.entries()]
+      .filter(([g, w]) => w > 0 && isDisplayableGenre(g))
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([g]) => g);
+
     if (this.filters.genres.length > 0) {
       for (const g of this.filters.genres.slice(0, 4)) {
         tasks.push(fetchCharts(this.session, g, 'top', 35, signal));
         tasks.push(fetchCharts(this.session, g, 'trending', 25, signal));
       }
-    } else {
+    } else if (topTasteGenres.length > 0) {
+      for (const g of topTasteGenres) {
+        tasks.push(fetchCharts(this.session, g, 'top', 30, signal));
+        tasks.push(fetchCharts(this.session, g, 'trending', 20, signal));
+      }
+    } else if (chosenSeeds.length === 0) {
+      // Only fall back to global all-music charts when user has no tastes/likes/playlists at all
       tasks.push(fetchCharts(this.session, undefined, 'top', 50, signal));
       tasks.push(fetchCharts(this.session, undefined, 'trending', 40, signal));
     }
 
     // Activity/language search supplement
+    const searchGenre = this.filters.genres[0] ?? topTasteGenres[0];
     if (this.filters.language === 'ru') {
-      tasks.push(searchTracks('русский', this.session, 30, this.filters.genres[0], signal));
+      tasks.push(searchTracks('русский', this.session, 30, searchGenre, signal));
     } else if (this.filters.language === 'instrumental') {
-      tasks.push(searchTracks('instrumental', this.session, 30, this.filters.genres[0], signal));
+      tasks.push(searchTracks('instrumental', this.session, 30, searchGenre, signal));
     } else if (this.filters.activity !== 'none') {
       const tag = ACTIVITY_PROFILE[this.filters.activity].tags[0];
       if (tag) {
-        tasks.push(searchTracks(tag, this.session, 30, this.filters.genres[0], signal));
+        tasks.push(searchTracks(tag, this.session, 30, searchGenre, signal));
       }
     }
 
     const results = await Promise.all(tasks);
     for (const list of results) candidates.push(...list);
+
+    // Safety fallback only if taste seeds + genre charts yielded almost nothing
+    if (candidates.length < 12 && this.filters.genres.length === 0) {
+      const [fbTop, fbTrend] = await Promise.all([
+        fetchCharts(this.session, undefined, 'top', 40, signal),
+        fetchCharts(this.session, undefined, 'trending', 30, signal),
+      ]);
+      candidates.push(...fbTop, ...fbTrend);
+    }
+
     return candidates;
   }
 

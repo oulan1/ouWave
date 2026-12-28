@@ -512,12 +512,129 @@ export async function getListeningStatsSummary(now = Date.now()): Promise<Listen
   return computeListeningStats(all, now);
 }
 
-export async function resetAllWaveData(): Promise<void> {
+export interface TasteBaseline {
+  updatedAt: number;
+  likedTrackIds: number[];
+  seedTrackIds: number[];
+  artists: { key: string; label: string; weight: number }[];
+  genres: { key: string; label: string; weight: number }[];
+  tags: { key: string; label: string; weight: number }[];
+}
+
+export async function getTasteBaseline(): Promise<TasteBaseline | null> {
+  return getSetting<TasteBaseline | null>('taste_baseline', null);
+}
+
+export async function saveTasteBaseline(baseline: TasteBaseline): Promise<void> {
+  await setSetting('taste_baseline', baseline);
+}
+
+export async function applyTasteBaseline(
+  baseline: TasteBaseline,
+  replaceWeights: boolean,
+): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(
+    [
+      STORES.weightsArtists,
+      STORES.weightsGenres,
+      STORES.weightsTags,
+      STORES.trackHistory,
+      STORES.settings,
+    ],
+    'readwrite',
+  );
+  const now = Date.now();
+  const settingsStore = tx.objectStore(STORES.settings);
+  settingsStore.put({ key: 'taste_baseline', value: baseline });
+  settingsStore.put({ key: 'cold_start_seeded', value: true });
+
+  if (replaceWeights) {
+    const wa = tx.objectStore(STORES.weightsArtists);
+    const wg = tx.objectStore(STORES.weightsGenres);
+    const wt = tx.objectStore(STORES.weightsTags);
+    for (const a of baseline.artists) {
+      wa.put({ key: a.key, label: a.label, weight: a.weight, updatedAt: now });
+    }
+    for (const g of baseline.genres) {
+      if (!isDisplayableGenre(g.key)) continue;
+      wg.put({ key: g.key, label: g.label, weight: g.weight, updatedAt: now });
+    }
+    for (const t of baseline.tags) {
+      wt.put({ key: t.key, label: t.label, weight: t.weight, updatedAt: now });
+    }
+  }
+
+  const th = tx.objectStore(STORES.trackHistory);
+  for (const trackId of baseline.likedTrackIds) {
+    const existing = await reqToPromise<TrackHistoryRecord | undefined>(th.get(trackId));
+    if (!existing) {
+      th.put({
+        trackId,
+        artistId: 0,
+        genre: '',
+        playedAt: 0,
+        cooldownUntil: 0,
+        liked: true,
+      });
+    } else if (!existing.liked) {
+      th.put({ ...existing, liked: true });
+    }
+  }
+
+  await txComplete(tx);
+}
+
+export async function resetAllWaveData(options?: { preserveBaseline?: boolean }): Promise<void> {
   const db = await openDatabase();
   const storeNames = Object.values(STORES);
   const tx = db.transaction(storeNames, 'readwrite');
+  const preserveBaseline = Boolean(options?.preserveBaseline);
+
+  let savedBaseline: TasteBaseline | null = null;
+  if (preserveBaseline) {
+    const row = await reqToPromise<{ key: string; value: TasteBaseline } | undefined>(
+      tx.objectStore(STORES.settings).get('taste_baseline'),
+    );
+    savedBaseline = row?.value ?? null;
+  }
+
   for (const name of storeNames) {
     tx.objectStore(name).clear();
   }
+
+  if (savedBaseline) {
+    const now = Date.now();
+    const settingsStore = tx.objectStore(STORES.settings);
+    settingsStore.put({ key: 'taste_baseline', value: savedBaseline });
+    settingsStore.put({ key: 'cold_start_seeded', value: true });
+
+    const wa = tx.objectStore(STORES.weightsArtists);
+    const wg = tx.objectStore(STORES.weightsGenres);
+    const wt = tx.objectStore(STORES.weightsTags);
+    const th = tx.objectStore(STORES.trackHistory);
+
+    for (const a of savedBaseline.artists) {
+      wa.put({ key: a.key, label: a.label, weight: a.weight, updatedAt: now });
+    }
+    for (const g of savedBaseline.genres) {
+      if (!isDisplayableGenre(g.key)) continue;
+      wg.put({ key: g.key, label: g.label, weight: g.weight, updatedAt: now });
+    }
+    for (const t of savedBaseline.tags) {
+      wt.put({ key: t.key, label: t.label, weight: t.weight, updatedAt: now });
+    }
+    for (const trackId of savedBaseline.likedTrackIds) {
+      th.put({
+        trackId,
+        artistId: 0,
+        genre: '',
+        playedAt: 0,
+        cooldownUntil: 0,
+        liked: true,
+      });
+    }
+  }
+
   await txComplete(tx);
 }

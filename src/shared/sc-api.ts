@@ -73,6 +73,44 @@ export async function fetchMe(session: SessionInfo, signal?: AbortSignal): Promi
   return fetchJson<ScUser>(`${API_BASE}/me`, session, signal);
 }
 
+interface ScPlaylistLike {
+  id?: number;
+  title?: string;
+  tracks?: (ScTrack | { id?: number })[];
+}
+
+export interface UserTasteTracks {
+  likedTracks: ScTrack[];
+  playlistTracks: ScTrack[];
+  allTracks: ScTrack[];
+  likedTrackIds: number[];
+  seedTrackIds: number[];
+}
+
+export async function fetchTracksByIds(
+  ids: number[],
+  session: SessionInfo,
+  signal?: AbortSignal,
+): Promise<ScTrack[]> {
+  const unique = [...new Set(ids.filter((id) => Number.isFinite(id) && id > 0))].slice(0, 100);
+  if (unique.length === 0) return [];
+  const out: ScTrack[] = [];
+  for (let i = 0; i < unique.length; i += 50) {
+    const chunk = unique.slice(i, i + 50);
+    const data = await fetchJson<ScTrack[]>(
+      `${API_BASE}/tracks?ids=${chunk.join(',')}`,
+      session,
+      signal,
+    );
+    if (Array.isArray(data)) {
+      for (const t of data) {
+        if (t && t.id) out.push(t);
+      }
+    }
+  }
+  return out;
+}
+
 export async function fetchUserLikes(
   session: SessionInfo,
   limit = 150,
@@ -88,6 +126,108 @@ export async function fetchUserLikes(
   return (data?.collection ?? [])
     .map((item) => item.track)
     .filter((t): t is ScTrack => Boolean(t && t.id));
+}
+
+export async function fetchUserPlaylists(
+  session: SessionInfo,
+  limit = 25,
+  signal?: AbortSignal,
+): Promise<ScPlaylistLike[]> {
+  const userId = session.currentUser?.id;
+  if (!userId || !session.oauthToken) return [];
+  const primary = await fetchJson<{
+    collection?: ({ playlist?: ScPlaylistLike } & ScPlaylistLike)[];
+  }>(
+    `${API_BASE}/users/${userId}/playlists/liked_and_owned?limit=${Math.min(limit, 50)}`,
+    session,
+    signal,
+  );
+  let rows = primary?.collection ?? [];
+  if (rows.length === 0) {
+    const fallback = await fetchJson<{
+      collection?: ({ playlist?: ScPlaylistLike } & ScPlaylistLike)[];
+    }>(
+      `${API_BASE}/users/${userId}/playlists?limit=${Math.min(limit, 50)}`,
+      session,
+      signal,
+    );
+    rows = fallback?.collection ?? [];
+  }
+  return rows
+    .map((row) => (row.playlist ? row.playlist : row))
+    .filter((p): p is ScPlaylistLike => Boolean(p && Array.isArray(p.tracks)));
+}
+
+export async function fetchUserTasteTracks(
+  session: SessionInfo,
+  signal?: AbortSignal,
+): Promise<UserTasteTracks> {
+  const userId = session.currentUser?.id;
+  if (!userId || !session.oauthToken) {
+    return { likedTracks: [], playlistTracks: [], allTracks: [], likedTrackIds: [], seedTrackIds: [] };
+  }
+
+  const [likesData, playlists] = await Promise.all([
+    fetchJson<{ collection?: { track?: ScTrack; playlist?: ScPlaylistLike }[] }>(
+      `${API_BASE}/users/${userId}/likes?limit=150`,
+      session,
+      signal,
+    ),
+    fetchUserPlaylists(session, 25, signal),
+  ]);
+
+  const likedTracks: ScTrack[] = [];
+  const likedTrackIds: number[] = [];
+  const seenIds = new Set<number>();
+  const likedPlaylists: ScPlaylistLike[] = [];
+
+  for (const item of likesData?.collection ?? []) {
+    if (item.track && item.track.id && !seenIds.has(item.track.id)) {
+      seenIds.add(item.track.id);
+      likedTracks.push(item.track);
+      likedTrackIds.push(item.track.id);
+    } else if (item.playlist && Array.isArray(item.playlist.tracks)) {
+      likedPlaylists.push(item.playlist);
+    }
+  }
+
+  const playlistTracks: ScTrack[] = [];
+  const missingPlaylistIds: number[] = [];
+  const playlistSeen = new Set<number>();
+
+  for (const pl of [...playlists, ...likedPlaylists]) {
+    for (const entry of pl.tracks ?? []) {
+      const id = entry?.id;
+      if (!id || seenIds.has(id) || playlistSeen.has(id)) continue;
+      playlistSeen.add(id);
+      const asTrack = entry as ScTrack;
+      if (asTrack.title && asTrack.user_id && asTrack.media?.transcodings) {
+        playlistTracks.push(asTrack);
+      } else if (missingPlaylistIds.length < 80) {
+        missingPlaylistIds.push(id);
+      }
+    }
+  }
+
+  if (missingPlaylistIds.length > 0) {
+    const resolved = await fetchTracksByIds(missingPlaylistIds, session, signal);
+    for (const t of resolved) {
+      if (!seenIds.has(t.id) && !playlistTracks.some((p) => p.id === t.id)) {
+        playlistTracks.push(t);
+      }
+    }
+  }
+
+  const allTracks = [...likedTracks, ...playlistTracks];
+  const seedTrackIds = [...new Set([...likedTrackIds, ...playlistTracks.map((t) => t.id), ...missingPlaylistIds])].slice(0, 250);
+
+  return {
+    likedTracks,
+    playlistTracks,
+    allTracks,
+    likedTrackIds: likedTrackIds.slice(0, 200),
+    seedTrackIds,
+  };
 }
 
 export async function fetchRelatedTracks(

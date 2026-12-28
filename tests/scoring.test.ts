@@ -2,7 +2,10 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it, beforeEach } from 'vitest';
 import {
   addWeight,
+  applyTasteBaseline,
+  getTasteBaseline,
   getWaveDashboardData,
+  loadScoringState,
   recordArtistDislike,
   resetAllWaveData,
   resetDbConnectionForTests,
@@ -107,5 +110,34 @@ describe('scoring engine', () => {
     expect(matches).toHaveLength(1);
     expect(matches[0].weight).toBe(4.5);
     expect(dash.tagsTop.some((t) => t.key === 'phonk' && t.weight === 3.2)).toBe(true);
+  });
+
+  it('preserves baseline tastes (likes & playlists) when resetting the wave', async () => {
+    await applyTasteBaseline(
+      {
+        updatedAt: Date.now(),
+        likedTrackIds: [111, 222],
+        seedTrackIds: [111, 222, 333],
+        artists: [{ key: '10', label: 'BaseArtist', weight: 2.1 }],
+        genres: [{ key: 'Hip-hop & Rap', label: 'Hip-hop & Rap', weight: 1.65 }],
+        tags: [{ key: 'trap', label: 'trap', weight: 1.1 }],
+      },
+      true,
+    );
+    await addWeight('weights_artists', '99', 'TempNoiseArtist', 8.0);
+    await recordArtistDislike(88, 'MutedGuy', 3);
+
+    await resetAllWaveData({ preserveBaseline: true });
+
+    const state = await loadScoringState();
+    expect(state.artistWeights.get(10)).toBe(2.1);
+    expect(state.artistWeights.has(99)).toBe(false);
+    expect(state.genreWeights.get('Hip-hop & Rap')).toBe(1.65);
+    expect(state.mutedArtistIds.size).toBe(0);
+    expect(state.likedTrackIds.has(111)).toBe(true);
+    expect(state.likedTrackIds.has(222)).toBe(true);
+
+    const saved = await getTasteBaseline();
+    expect(saved?.seedTrackIds).toEqual([111, 222, 333]);
   });
 });

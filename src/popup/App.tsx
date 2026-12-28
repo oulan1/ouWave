@@ -259,18 +259,10 @@ export function App() {
   };
 
   const handleResetWave = async () => {
+    setResetStatus('Сбрасываю…');
     await chrome.runtime.sendMessage({ type: 'RESET_WAVE' });
-    setDashboard({
-      genresTop: [],
-      genresBottom: [],
-      artistsTop: [],
-      artistsBottom: [],
-      tagsTop: [],
-      tagsBottom: [],
-      mutedArtists: [],
-      bannedTracks: [],
-    });
-    setResetStatus('Волна сброшена');
+    await refreshDashboard();
+    setResetStatus('Волна сброшена — вкусы сохранены');
     window.setTimeout(() => setResetStatus(null), 4000);
   };
 
