@@ -87,6 +87,58 @@ const OLED_CSS = `
     border-top: 1px solid rgba(255, 255, 255, 0.08) !important;
   }
 
+  /* Seamless #000000 backgrounds for bottom-bar controls & volume wrapper (preserve white round Play & ouWave orange buttons) */
+  .playControls .skipControl,
+  .playControls .shuffleControl,
+  .playControls .repeatControl,
+  .playControls .volume,
+  .playControls .volume__button,
+  .playControls .volume__iconWrapper,
+  .playControls .volume__sliderWrapper,
+  .playControls .playControls__volume,
+  .playControls .playControls__repeat,
+  .playControls .playControls__shuffle,
+  .playControls .playControls__queue,
+  .playControls .playControls__castControl,
+  .playControls .playbackSoundBadge__actions button,
+  .playControls .playbackSoundBadge__actions a,
+  .playControls .playbackSoundBadge__like,
+  .playControls .playbackSoundBadge__follow,
+  .playControls .playbackSoundBadge__showQueue,
+  .playControls button:not(.playControl):not([class*='ouwave-']),
+  .playControls__elements button:not(.playControl):not([class*='ouwave-']),
+  .playControls .sc-button:not(.playControl):not([class*='ouwave-']),
+  .playControls .sc-button-icon:not(.playControl):not([class*='ouwave-']) {
+    background-color: #000000 !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+  }
+
+  .playControls .volume__sliderBackground {
+    background-color: #262626 !important;
+  }
+
+  .playControls .volume__sliderWrapper:focus-within,
+  .playControls .volume.expanded .volume__sliderWrapper {
+    background-color: #050505 !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  }
+
+  .playControls button:not(.playControl):not([class*='ouwave-']):hover,
+  .playControls .playbackSoundBadge__actions button:hover,
+  .playControls .playbackSoundBadge__showQueue:hover,
+  .playControls .volume__button:hover {
+    background-color: #141414 !important;
+  }
+
+  .playControls button[class*='ouwave-'] {
+    background-color: #000000 !important;
+  }
+
+  .playControls button[class*='ouwave-']:hover {
+    background-color: #141414 !important;
+  }
+
   .g-tabs {
     border-bottom-color: rgba(255, 255, 255, 0.1) !important;
   }
