@@ -84,6 +84,14 @@ if (!window.__ouwaveMainInstalled) {
       case 'PAUSE_NATIVE':
         eqBridge.pauseNativePlayers();
         break;
+      case 'GET_NATIVE_TIME':
+        postToContent({ type: 'NATIVE_TIME', info: eqBridge.getNativePlaybackInfo() });
+        break;
+      case 'SEEK_NATIVE':
+        if (typeof data.seconds === 'number') {
+          eqBridge.seekNativeAudio(data.seconds);
+        }
+        break;
       case 'TRIM_NOW': {
         const trimmed = trimmer.trimAll(true);
         postToContent({

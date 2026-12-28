@@ -342,21 +342,26 @@ export class BottomPlayerSync {
     }
 
     const wrapper = root.querySelector<HTMLElement>('.volume__sliderWrapper');
+    if (wrapper) {
+      wrapper.setAttribute('aria-valuenow', String(Math.round(ratio * 100) / 100));
+    }
+
+    // Exact verified SoundCloud CSS geometry:
+    // .volume.expanded .volume__sliderWrapper => height: 152px
+    // .volume__sliderBackground => bottom: 13px; height: 120px (top edge at 19px from wrapper top)
+    // .volume__sliderProgress   => bottom: 13px; height: 0..120px
+    // .volume__sliderHandle     => 16x16px, top: 11px (100% max) .. 131px (0% min)
     const prog = root.querySelector<HTMLElement>('.volume__sliderProgress');
     const handle = root.querySelector<HTMLElement>('.volume__sliderHandle');
-    if (!wrapper) return;
+    const TRACK_H = 120;
+    const TOP_OFFSET = 19; // 152 - 13 - 120
+    const HANDLE_HALF = 8; // 16 / 2
 
-    const bg = root.querySelector<HTMLElement>('.volume__sliderBackground');
-    const refH = bg?.clientHeight || wrapper.clientHeight;
-    if (refH > 0) {
-      // Use exact pixel height matching SoundCloud's native vertical slider (never fights px vs %)
-      const px = Math.round(refH * ratio);
-      if (prog) prog.style.height = `${px}px`;
-      if (handle) {
-        const handleTop = Math.max(0, Math.min(refH - (handle.offsetHeight || 8), refH - px - (handle.offsetHeight || 8) / 2));
-        handle.style.top = `${Math.round(handleTop)}px`;
-      }
-    }
+    const fillPx = Math.round(TRACK_H * ratio);
+    const handleTop = Math.round(TOP_OFFSET - HANDLE_HALF + TRACK_H * (1 - ratio));
+
+    if (prog) prog.style.height = `${fillPx}px`;
+    if (handle) handle.style.top = `${handleTop}px`;
   }
 
   sync(state: BottomPlayerState, active: boolean): void {
@@ -476,11 +481,15 @@ export class BottomPlayerSync {
   }
 
   private volumeFromEvent(ev: PointerEvent | MouseEvent, wrapper: HTMLElement): void {
-    const bg = wrapper.querySelector<HTMLElement>('.volume__sliderBackground') ?? wrapper;
-    const rect = bg.getBoundingClientRect();
+    const bg = wrapper.querySelector<HTMLElement>('.volume__sliderBackground');
+    const rect = bg && bg.getBoundingClientRect().height > 0 ? bg.getBoundingClientRect() : wrapper.getBoundingClientRect();
     if (rect.height <= 0) return;
-    const ratio = Math.max(0, Math.min(1, (rect.bottom - ev.clientY) / rect.height));
-    this.handlers.onVolume(ratio);
+    // Account for 13px bottom / 19px top padding when falling back to wrapper rect
+    const top = bg && bg.getBoundingClientRect().height > 0 ? rect.top : rect.top + 19;
+    const bottom = bg && bg.getBoundingClientRect().height > 0 ? rect.bottom : rect.bottom - 13;
+    const span = Math.max(1, bottom - top);
+    const ratio = Math.max(0, Math.min(1, (bottom - ev.clientY) / span));
+    this.handlers.onVolume(ratio > 0.98 ? 1 : ratio < 0.02 ? 0 : ratio);
   }
 
   private onClickCapture = (ev: MouseEvent): void => {
@@ -544,6 +553,7 @@ export class BottomPlayerSync {
       return;
     }
 
+    // Also treat clicks on .volume__sliderWrapper nicely without letting SC override with stale volume
     const volSlider = target.closest<HTMLElement>('.volume__sliderWrapper');
     if (volSlider) {
       ev.preventDefault();

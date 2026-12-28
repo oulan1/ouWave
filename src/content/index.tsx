@@ -143,6 +143,7 @@ class OuWaveContentApp {
     source: 'wave' | 'native';
   } | null = null;
   private nativeKaraokeTime = 0;
+  private nativeKaraokeDuration = 0;
   private nativeTimeTimer: number | null = null;
   private trackPageSync: TrackPageSync;
 
@@ -377,6 +378,23 @@ class OuWaveContentApp {
           this.player?.pause();
         }
         break;
+      case 'NATIVE_TIME': {
+        const info = data.info as {
+          currentTime: number;
+          duration: number;
+          paused: boolean;
+          volume: number;
+          muted: boolean;
+        } | null;
+        if (info) {
+          this.nativeKaraokeTime = info.currentTime;
+          this.nativeKaraokeDuration = info.duration;
+          if (this.karaokeOpen && this.karaokeTarget?.source === 'native') {
+            this.renderKaraoke();
+          }
+        }
+        break;
+      }
       case 'MEMORY_STATS':
         if (this.pendingMemoryResolver && data.stats) {
           const resolve = this.pendingMemoryResolver;
@@ -1065,11 +1083,11 @@ class OuWaveContentApp {
     this.bottomNativeLyrics = null;
     this.trackPageSync.syncBottomLyricsButton(false);
 
-    const audioDur = this.findNativeAudio()?.duration;
+    const audioDur = this.nativeKaraokeDuration;
     const found = await fetchLrclibLyrics(
       meta.title,
       meta.artist,
-      Number.isFinite(audioDur) && (audioDur ?? 0) > 10 ? audioDur : undefined,
+      Number.isFinite(audioDur) && audioDur > 10 ? audioDur : undefined,
     );
     if (this.bottomNativeLyricsKey !== key) return;
     this.bottomNativeLyrics = found;
@@ -1078,10 +1096,30 @@ class OuWaveContentApp {
     }
   }
 
-  private findNativeAudio(): HTMLAudioElement | null {
-    return (
-      document.querySelector<HTMLAudioElement>('audio:not([data-ouwave-player="true"])') ?? null
+  private readBottomTimelineSeconds(): number {
+    const el = document.querySelector<HTMLElement>(
+      '.playControls .playbackTimeline:not(.ouwave-timeline) .playbackTimeline__timePassed',
     );
+    const txt = (el?.querySelector('span:last-child')?.textContent ?? el?.textContent ?? '').trim();
+    const m = txt.match(/(\d+):(\d{2})(?::(\d{2}))?/);
+    if (!m) return 0;
+    if (m[3]) {
+      return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+    }
+    return Number(m[1]) * 60 + Number(m[2]);
+  }
+
+  private pollNativeTime(): void {
+    // Request exact sub-second currentTime from SoundCloud's detached `new Audio()` in MAIN world!
+    this.postToMain({ type: 'GET_NATIVE_TIME' });
+    // Immediate fallback from SC timeline text only if MAIN world hasn't reported yet
+    const domSec = this.readBottomTimelineSeconds();
+    if (domSec > 0 && Math.abs(this.nativeKaraokeTime - domSec) > 1.5) {
+      this.nativeKaraokeTime = domSec;
+      if (this.karaokeOpen && this.karaokeTarget?.source === 'native') {
+        this.renderKaraoke();
+      }
+    }
   }
 
   private stopNativeKaraokeTimer(): void {
@@ -1135,7 +1173,7 @@ class OuWaveContentApp {
       source: 'native',
     };
     this.karaokeOpen = true;
-    this.nativeKaraokeTime = this.findNativeAudio()?.currentTime ?? 0;
+    this.pollNativeTime();
     this.mountKaraoke();
     this.renderKaraoke();
 
@@ -1144,19 +1182,15 @@ class OuWaveContentApp {
         this.stopNativeKaraokeTimer();
         return;
       }
-      const el = this.findNativeAudio();
-      if (el) {
-        this.nativeKaraokeTime = el.currentTime || 0;
-        this.renderKaraoke();
-      }
+      this.pollNativeTime();
     }, 150);
 
     if (!cachedLyrics) {
-      const audioDur = this.findNativeAudio()?.duration;
+      const audioDur = this.nativeKaraokeDuration;
       const found = await fetchLrclibLyrics(
         title,
         artist,
-        Number.isFinite(audioDur) && (audioDur ?? 0) > 10 ? audioDur : undefined,
+        Number.isFinite(audioDur) && audioDur > 10 ? audioDur : undefined,
       );
       if (usePage) this.pageLyrics = found;
       else this.bottomNativeLyrics = found;
@@ -1204,8 +1238,7 @@ class OuWaveContentApp {
           if (t?.source === 'wave') {
             this.player?.seekTo(sec);
           } else {
-            const el = this.findNativeAudio();
-            if (el) el.currentTime = sec;
+            this.postToMain({ type: 'SEEK_NATIVE', seconds: sec });
             this.nativeKaraokeTime = sec;
             this.renderKaraoke();
           }

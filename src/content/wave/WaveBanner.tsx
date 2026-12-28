@@ -258,14 +258,39 @@ export function WaveBanner(props: WaveBannerProps) {
     props.onSeek(ratio * props.duration);
   };
 
+  const isExpanded = Boolean(props.track) || props.playing || props.loading;
+
   return (
     <div class="ow-root" data-theme={props.theme}>
-      <section class={`ow-banner ${props.syncPulse ? 'sync-pulse' : ''}`} aria-label="Моя волна">
+      <section
+        class={`ow-banner ${props.syncPulse ? 'sync-pulse' : ''} ${isExpanded ? '' : 'collapsed'}`}
+        aria-label="Моя волна"
+        onClick={!isExpanded ? props.onTogglePlay : undefined}
+      >
         <canvas ref={canvasRef} class="ow-canvas" />
         <div class="ow-scrim" />
 
         {props.statusMessage && <div class="ow-toast">{props.statusMessage}</div>}
 
+        {!isExpanded ? (
+          <div class="ow-collapsed-stage">
+            <button
+              type="button"
+              class="ow-collapsed-play"
+              title="Запустить Мою волну"
+              aria-label="Запустить Мою волну"
+              onClick={(e) => {
+                e.stopPropagation();
+                props.onTogglePlay();
+              }}
+            >
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" style="margin-left:3px">
+                <path d="M8 5v14l11-7z" />
+              </svg>
+            </button>
+            <span class="ow-collapsed-label">Моя волна</span>
+          </div>
+        ) : (
         <div class="ow-content">
           <div class="ow-left">
             <button
@@ -463,6 +488,7 @@ export function WaveBanner(props: WaveBannerProps) {
             </button>
           </div>
         </div>
+        )}
       </section>
 
       {filtersOpen && (

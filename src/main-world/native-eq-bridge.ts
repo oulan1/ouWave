@@ -68,6 +68,47 @@ export class NativeEqBridge {
     }
   }
 
+  getActiveNativeAudio(): HTMLAudioElement | null {
+    // Prefer currently playing native element; else most recently loaded known element
+    for (const el of this.knownElements) {
+      if (!el.paused) return el;
+    }
+    let last: HTMLAudioElement | null = null;
+    for (const el of this.knownElements) {
+      if (el.currentSrc || el.src) last = el;
+    }
+    return last;
+  }
+
+  getNativePlaybackInfo(): {
+    currentTime: number;
+    duration: number;
+    paused: boolean;
+    volume: number;
+    muted: boolean;
+  } | null {
+    const el = this.getActiveNativeAudio();
+    if (!el) return null;
+    return {
+      currentTime: Number.isFinite(el.currentTime) ? el.currentTime : 0,
+      duration: Number.isFinite(el.duration) ? el.duration : 0,
+      paused: el.paused,
+      volume: Number.isFinite(el.volume) ? el.volume : 1,
+      muted: el.muted,
+    };
+  }
+
+  seekNativeAudio(seconds: number): void {
+    const el = this.getActiveNativeAudio();
+    if (!el || !Number.isFinite(seconds)) return;
+    const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : seconds;
+    try {
+      el.currentTime = Math.max(0, Math.min(dur, seconds));
+    } catch {
+      // Ignore seek errors
+    }
+  }
+
   pauseNativePlayers(): void {
     // Pause tracked <audio> elements
     for (const el of this.knownElements) {

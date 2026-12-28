@@ -219,19 +219,38 @@ export class TrackPageSync {
       return;
     }
 
-    // 1. Classic SoundCloud action group
-    let actionsBar = document.querySelector<HTMLElement>(
-      '.listenEngagement__actions .sc-button-group, .listenEngagement .soundActions .sc-button-group, .listenEngagement .soundActions, .soundActions .sc-button-group',
+    const pickVisible = (els: NodeListOf<HTMLElement>): HTMLElement | null => {
+      for (const el of els) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) return el;
+      }
+      return els[0] ?? null;
+    };
+
+    // 1. Classic SoundCloud action group (verified live: .soundActions.listenEngagement__actions > .sc-button-group)
+    let actionsBar = pickVisible(
+      document.querySelectorAll<HTMLElement>(
+        '.listenEngagement__actions .sc-button-group, .soundActions.listenEngagement__actions .sc-button-group, .listenEngagement .soundActions .sc-button-group, .soundActions .sc-button-group',
+      ),
     );
 
-    // 2. Fallback for SoundCloud's redesigned track hero (like screenshot: [Like][Comment][Share][Copy][Repost][+][...])
+    // 2. Fallback: find visible Share / Copy / More button on the track hero and use its parent row
     if (!actionsBar) {
-      const moreOrShare = document.querySelector<HTMLElement>(
-        '#content button.sc-button-more, #content button[aria-label="More"], #content button[aria-label="Ещё"], #content button[title="More"], #content button[title="Ещё"], #content button.sc-button-share, #content button[aria-label="Share"], #content button[aria-label="Поделиться"]',
+      const moreOrShare = pickVisible(
+        document.querySelectorAll<HTMLElement>(
+          '#content button.sc-button-more, #content button[aria-label="More"], #content button[aria-label="Ещё"], #content button[title="More"], #content button[title="Ещё"], #content button.sc-button-share, #content button[aria-label="Share"], #content button[aria-label="Поделиться"], #content button[aria-label="Add to playlist"], #content button[aria-label="Добавить в плейлист"]',
+        ),
       );
       if (moreOrShare?.parentElement) {
         actionsBar = moreOrShare.parentElement;
       }
+    }
+
+    // 3. Last resort: append directly to .soundActions / .listenEngagement__actions
+    if (!actionsBar) {
+      actionsBar = pickVisible(
+        document.querySelectorAll<HTMLElement>('.listenEngagement__actions, .soundActions'),
+      );
     }
 
     if (!actionsBar) return;
@@ -242,6 +261,8 @@ export class TrackPageSync {
       btn.className = 'ouwave-lyrics-circle';
       btn.title = 'Текст песни / Караоке (LRCLIB)';
       btn.setAttribute('aria-label', 'Текст песни');
+      btn.style.verticalAlign = 'middle';
+      btn.style.alignSelf = 'center';
       btn.innerHTML = LYRICS_SVG;
       btn.addEventListener('click', (ev) => {
         ev.preventDefault();
