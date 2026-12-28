@@ -345,3 +345,28 @@ export async function setTrackLikeRemote(
     return { ok: false };
   }
 }
+
+/**
+ * Best-effort sync of a genuine My Wave listen (>= 8s played) to the user's personal
+ * SoundCloud listening history (/you/history). Never calls view-count endpoints.
+ */
+export async function recordTrackPlayHistoryRemote(
+  trackId: number,
+  session: SessionInfo,
+): Promise<boolean> {
+  if (!session.oauthToken || !session.clientId) return false;
+  const url = appendClientId(`${API_BASE}/me/play-history`, session.clientId);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        ...buildHeaders(session),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ track_urn: `soundcloud:tracks:${trackId}` }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}

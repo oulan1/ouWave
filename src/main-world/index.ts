@@ -19,9 +19,34 @@ interface PerfWithMemory extends Performance {
 
 if (!window.__ouwaveMainInstalled) {
   window.__ouwaveMainInstalled = true;
+  const isTopFrame = window === window.top;
+  let lastEqSettings: EqualizerSettings | null = null;
+  let lastRamOpt = true;
 
-  const postToContent = (payload: Record<string, unknown>): void => {
-    window.postMessage({ source: 'ouwave-main', ...payload }, location.origin);
+  const postToContent = (payload: Record<string, unknown>, mirrorToTop = false): void => {
+    const msg = { source: 'ouwave-main', fromIframe: !isTopFrame, ...payload };
+    window.postMessage(msg, location.origin);
+    if (mirrorToTop && !isTopFrame) {
+      try {
+        window.top?.postMessage(msg, location.origin);
+      } catch {
+        // Cross-origin frame
+      }
+    }
+  };
+
+  const forwardToIframes = (payload: Record<string, unknown>): void => {
+    if (!isTopFrame) return;
+    const frames = document.querySelectorAll<HTMLIFrameElement>(
+      'iframe.webiIframeV2Layout, iframe.webiIframe',
+    );
+    for (const f of frames) {
+      try {
+        f.contentWindow?.postMessage({ source: 'ouwave-content', ...payload }, location.origin);
+      } catch {
+        // Ignore cross-origin iframe
+      }
+    }
   };
 
   // 1. SourceBuffer memory trimmer (RAM optimization)
@@ -31,88 +56,128 @@ if (!window.__ouwaveMainInstalled) {
   // 2. Passive session capture (client_id, OAuth, currentUser.id, track metadata & native likes)
   const sessionCapture = new SessionCapture(
     (session) => {
-      postToContent({ type: 'SESSION_UPDATE', session });
+      postToContent({ type: 'SESSION_UPDATE', session }, true);
     },
     {
       onTracksSeen: (tracks) => {
-        postToContent({ type: 'SC_TRACKS_SEEN', tracks });
+        postToContent({ type: 'SC_TRACKS_SEEN', tracks }, true);
       },
       onNativeLike: (trackId, liked) => {
-        postToContent({ type: 'NATIVE_LIKE_EVENT', trackId, liked });
+        postToContent({ type: 'NATIVE_LIKE_EVENT', trackId, liked }, true);
       },
     },
   );
   sessionCapture.install();
 
-  // 3. Safe native player EQ bridge + mutual pause + passive play-state tracking
+  // 3. Safe native player EQ bridge (MSE + progressive SC CDN + Web Audio crossfade) + mutual pause
   const eqBridge = new NativeEqBridge(
-    (status) => postToContent({ type: 'NATIVE_EQ_STATUS', status }),
-    () => postToContent({ type: 'NATIVE_PLAYING' }),
-    (info) => postToContent({ type: 'NATIVE_PLAY_STATE', info }),
+    (status) => postToContent({ type: 'NATIVE_EQ_STATUS', status }, true),
+    () => postToContent({ type: 'NATIVE_PLAYING' }, true),
+    (info) => postToContent({ type: 'NATIVE_PLAY_STATE', info }, true),
   );
   eqBridge.install();
 
-  // 4. SPA navigation notifier (history.pushState / replaceState / popstate)
-  let lastHref = location.href;
-  const emitRouteIfChanged = (): void => {
-    if (location.href === lastHref) return;
-    lastHref = location.href;
-    postToContent({ type: 'ROUTE_CHANGE', href: location.href, pathname: location.pathname });
-  };
+  // Announce iframe readiness so top frame immediately syncs EQ & RAM settings into webiIframe
+  if (!isTopFrame) {
+    try {
+      window.top?.postMessage({ source: 'ouwave-main', type: 'IFRAME_READY' }, location.origin);
+    } catch {
+      // Ignore
+    }
+  }
 
-  const origPushState = history.pushState.bind(history);
-  const origReplaceState = history.replaceState.bind(history);
+  // 4. SPA navigation notifier (top frame only)
+  if (isTopFrame) {
+    let lastHref = location.href;
+    const emitRouteIfChanged = (): void => {
+      if (location.href === lastHref) return;
+      lastHref = location.href;
+      postToContent({ type: 'ROUTE_CHANGE', href: location.href, pathname: location.pathname });
+    };
 
-  history.pushState = function patchedPushState(...args): void {
-    origPushState(...args);
-    emitRouteIfChanged();
-  };
-  history.replaceState = function patchedReplaceState(...args): void {
-    origReplaceState(...args);
-    emitRouteIfChanged();
-  };
-  window.addEventListener('popstate', emitRouteIfChanged);
+    const origPushState = history.pushState.bind(history);
+    const origReplaceState = history.replaceState.bind(history);
 
-  // 5. Listen for commands from content script
+    history.pushState = function patchedPushState(...args): void {
+      origPushState(...args);
+      emitRouteIfChanged();
+    };
+    history.replaceState = function patchedReplaceState(...args): void {
+      origReplaceState(...args);
+      emitRouteIfChanged();
+    };
+    window.addEventListener('popstate', emitRouteIfChanged);
+  }
+
+  // 5. Listen for commands from content script (and from top frame when inside webiIframe)
   window.addEventListener('message', (event: MessageEvent) => {
-    if (event.source !== window || event.origin !== location.origin) return;
+    if (event.origin !== location.origin) return;
     const data = event.data as Record<string, unknown> | null;
-    if (!data || data.source !== 'ouwave-content') return;
+    if (!data) return;
+
+    // Top frame syncs latest EQ/RAM flags into newly loaded webiIframe
+    if (isTopFrame && data.source === 'ouwave-main' && data.type === 'IFRAME_READY') {
+      if (lastEqSettings) {
+        forwardToIframes({ type: 'SET_EQ_SETTINGS', settings: lastEqSettings });
+      }
+      forwardToIframes({ type: 'SET_RAM_OPT', enabled: lastRamOpt });
+      return;
+    }
+
+    if (data.source !== 'ouwave-content') return;
 
     switch (data.type) {
       case 'PING_SESSION':
-        postToContent({ type: 'SESSION_UPDATE', session: sessionCapture.getSession() });
-        postToContent({ type: 'NATIVE_EQ_STATUS', status: eqBridge.getStatus() });
+        if (isTopFrame) {
+          postToContent({ type: 'SESSION_UPDATE', session: sessionCapture.getSession() });
+          postToContent({ type: 'NATIVE_EQ_STATUS', status: eqBridge.getStatus() });
+        }
         break;
       case 'SET_RAM_OPT':
-        trimmer.setEnabled(Boolean(data.enabled));
+        lastRamOpt = Boolean(data.enabled);
+        trimmer.setEnabled(lastRamOpt);
+        forwardToIframes({ type: 'SET_RAM_OPT', enabled: lastRamOpt });
         break;
       case 'SET_EQ_SETTINGS':
         if (data.settings) {
-          eqBridge.updateSettings(data.settings as EqualizerSettings);
+          lastEqSettings = data.settings as EqualizerSettings;
+          eqBridge.updateSettings(lastEqSettings);
+          forwardToIframes({ type: 'SET_EQ_SETTINGS', settings: lastEqSettings });
         }
         break;
       case 'PAUSE_NATIVE':
         eqBridge.pauseNativePlayers();
+        forwardToIframes({ type: 'PAUSE_NATIVE' });
         break;
-      case 'GET_NATIVE_TIME':
-        postToContent({ type: 'NATIVE_TIME', info: eqBridge.getNativePlaybackInfo() });
+      case 'GET_NATIVE_TIME': {
+        const info = eqBridge.getNativePlaybackInfo();
+        if (info) {
+          postToContent({ type: 'NATIVE_TIME', info }, true);
+        } else {
+          forwardToIframes({ type: 'GET_NATIVE_TIME' });
+        }
         break;
+      }
       case 'SEEK_NATIVE':
         if (typeof data.seconds === 'number') {
           eqBridge.seekNativeAudio(data.seconds);
+          forwardToIframes({ type: 'SEEK_NATIVE', seconds: data.seconds });
         }
         break;
       case 'TRIM_NOW': {
         const trimmed = trimmer.trimAll(true);
-        postToContent({
-          type: 'TRIM_RESULT',
-          trimmed,
-          trackedBuffers: trimmer.getTrackedCount(),
-        });
+        forwardToIframes({ type: 'TRIM_NOW' });
+        if (isTopFrame) {
+          postToContent({
+            type: 'TRIM_RESULT',
+            trimmed,
+            trackedBuffers: trimmer.getTrackedCount(),
+          });
+        }
         break;
       }
       case 'GET_MEMORY': {
+        if (!isTopFrame) break;
         const mem = (performance as PerfWithMemory).memory;
         const stats: MemoryStats = mem
           ? {

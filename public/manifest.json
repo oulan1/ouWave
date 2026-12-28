@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ouWave — Моя волна для SoundCloud",
   "short_name": "ouWave",
-  "version": "2.1.3",
+  "version": "2.2.0",
   "description": "Нативная «Моя волна», встроенный 10-полосный эквалайзер, режим оптимизации ОЗУ и полный русификатор интерфейса для SoundCloud.",
   "permissions": [
     "storage",
@@ -41,7 +41,8 @@
       "matches": ["https://soundcloud.com/*"],
       "js": ["main-world.js"],
       "run_at": "document_start",
-      "world": "MAIN"
+      "world": "MAIN",
+      "all_frames": true
     },
     {
       "matches": ["https://soundcloud.com/*"],

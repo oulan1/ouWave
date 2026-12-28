@@ -11,7 +11,10 @@ function fmtTime(sec: number): string {
 function normPath(url?: string): string {
   if (!url) return '';
   try {
-    return new URL(url, location.origin).pathname.replace(/^\/n(?=\/)/, '').replace(/\/+$/, '').toLowerCase();
+    return decodeURIComponent(new URL(url, location.origin).pathname)
+      .replace(/^\/n(?=\/)/, '')
+      .replace(/\/+$/, '')
+      .toLowerCase();
   } catch {
     return '';
   }
@@ -33,12 +36,22 @@ const TIME_LEAF_RE = /^\d{1,2}:\d{2}$/;
 const TRACK_SYNC_CSS = `
   .ouwave-wf-overlay {
     position: absolute;
-    inset: 0 auto 0 0;
-    background: linear-gradient(90deg, rgba(255, 85, 0, 0.24), rgba(255, 85, 0, 0.38));
+    left: 0;
+    top: 0;
+    height: 100%;
+    background: linear-gradient(90deg, rgba(255, 85, 0, 0.16), rgba(255, 85, 0, 0.34));
     border-right: 2px solid #ff5500;
+    box-shadow: 0 0 10px rgba(255, 85, 0, 0.72);
     pointer-events: none;
-    z-index: 4;
+    z-index: 25;
     transition: width 0.14s linear;
+  }
+  .ouwave-wf-overlay.playing {
+    animation: ouwave-wf-pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes ouwave-wf-pulse {
+    0%, 100% { box-shadow: 0 0 8px rgba(255, 85, 0, 0.55); }
+    50% { box-shadow: 0 0 14px rgba(255, 85, 0, 0.95); }
   }
   .ouwave-lyrics-sidebar-btn {
     width: 100%;
@@ -119,6 +132,7 @@ const TRACK_SYNC_CSS = `
     background-color: #ff5500 !important;
     border-color: #ff5500 !important;
     color: #ffffff !important;
+    box-shadow: 0 0 0 3px rgba(255, 85, 0, 0.35), 0 0 14px rgba(255, 85, 0, 0.45) !important;
   }
 `;
 
@@ -172,6 +186,7 @@ export class TrackPageSync {
   private playing = false;
   private attachedHero: HTMLElement | null = null;
   private attachedWaveform: HTMLElement | null = null;
+  private attachedCanvas: HTMLElement | null = null;
   private syncedTimeEl: HTMLElement | null = null;
   private origTimeText = '0:00';
   private lyricsBtn: HTMLButtonElement | null = null;
@@ -200,6 +215,7 @@ export class TrackPageSync {
       this.attachedWaveform.removeEventListener('click', this.onWaveformClickCapture, true);
       this.attachedWaveform.querySelector('.ouwave-wf-overlay')?.remove();
       this.attachedWaveform = null;
+      this.attachedCanvas = null;
     }
   }
 
@@ -207,7 +223,18 @@ export class TrackPageSync {
     if (!track) return false;
     const currentPath = normPath(location.pathname);
     const trackPath = normPath(track.permalink_url);
-    return Boolean(currentPath && trackPath && currentPath === trackPath);
+    if (currentPath && trackPath && currentPath === trackPath) return true;
+    const pageMeta = readTrackPageMeta();
+    if (pageMeta && track.title) {
+      const sameTitle =
+        pageMeta.title.trim().toLowerCase() === track.title.trim().toLowerCase();
+      if (sameTitle) {
+        const pageArtist = pageMeta.artist.trim().toLowerCase();
+        const trackArtist = (track.user?.username ?? '').trim().toLowerCase();
+        if (!pageArtist || !trackArtist || pageArtist === trackArtist) return true;
+      }
+    }
+    return false;
   }
 
   private findHeroElement(): { doc: Document; hero: HTMLElement } | null {
@@ -265,20 +292,24 @@ export class TrackPageSync {
     return timeLeaves[0];
   }
 
-  private findWaveformEl(hero: HTMLElement): HTMLElement | null {
-    const classic = hero.querySelector<HTMLElement>('.waveform__scene, .waveform');
-    if (classic) return classic;
-
+  private findWaveformEl(hero: HTMLElement): { container: HTMLElement; target: HTMLElement } | null {
     let best: HTMLCanvasElement | null = null;
     let bestW = 0;
     for (const c of hero.querySelectorAll('canvas')) {
-      const w = c.getBoundingClientRect().width;
-      if (w >= 200 && w > bestW) {
+      const rect = c.getBoundingClientRect();
+      if (rect.width >= 180 && rect.height >= 24 && rect.width > bestW) {
         best = c;
-        bestW = w;
+        bestW = rect.width;
       }
     }
-    return best?.parentElement ?? null;
+    if (best && best.parentElement) {
+      return { container: best.parentElement, target: best };
+    }
+
+    const classic = hero.querySelector<HTMLElement>('.waveform__scene, .waveform');
+    if (classic) return { container: classic, target: classic };
+
+    return null;
   }
 
   private findHeroPlayBtn(hero: HTMLElement): HTMLElement | null {
@@ -363,14 +394,16 @@ export class TrackPageSync {
       }
     }
 
-    const waveform = this.findWaveformEl(hero);
-    if (waveform) {
+    const wf = this.findWaveformEl(hero);
+    if (wf) {
+      const { container: waveform, target: canvasEl } = wf;
       if (this.attachedWaveform !== waveform) {
         this.attachedWaveform?.removeEventListener('click', this.onWaveformClickCapture, true);
         this.attachedWaveform?.querySelector('.ouwave-wf-overlay')?.remove();
         this.attachedWaveform = waveform;
         waveform.addEventListener('click', this.onWaveformClickCapture, true);
       }
+      this.attachedCanvas = canvasEl;
       const view = doc.defaultView ?? window;
       if (view.getComputedStyle(waveform).position === 'static') {
         waveform.style.position = 'relative';
@@ -381,9 +414,19 @@ export class TrackPageSync {
         overlay.className = 'ouwave-wf-overlay';
         waveform.appendChild(overlay);
       }
-      const pct =
-        this.duration > 0 ? Math.max(0, Math.min(100, (params.currentTime / this.duration) * 100)) : 0;
-      overlay.style.width = `${pct}%`;
+      overlay.classList.toggle('playing', params.playing);
+
+      const containerRect = waveform.getBoundingClientRect();
+      const targetRect = canvasEl.getBoundingClientRect();
+      const offsetLeft = Math.max(0, targetRect.left - containerRect.left);
+      const offsetTop = Math.max(0, targetRect.top - containerRect.top);
+      const ratio =
+        this.duration > 0 ? Math.max(0, Math.min(1, params.currentTime / this.duration)) : 0;
+
+      overlay.style.left = `${Math.round(offsetLeft)}px`;
+      overlay.style.top = `${Math.round(offsetTop)}px`;
+      overlay.style.height = `${Math.max(24, Math.round(targetRect.height))}px`;
+      overlay.style.width = `${(targetRect.width * ratio).toFixed(1)}px`;
     }
   }
 
@@ -584,8 +627,9 @@ export class TrackPageSync {
   };
 
   private onWaveformClickCapture = (ev: MouseEvent): void => {
-    if (!this.active || !this.attachedWaveform || this.duration <= 0) return;
-    const rect = this.attachedWaveform.getBoundingClientRect();
+    const ref = this.attachedCanvas ?? this.attachedWaveform;
+    if (!this.active || !ref || this.duration <= 0) return;
+    const rect = ref.getBoundingClientRect();
     if (rect.width <= 0) return;
     ev.preventDefault();
     ev.stopPropagation();

@@ -35,6 +35,7 @@ import {
   fetchTrackById,
   fetchUserLikes,
   fetchUserTasteTracks,
+  recordTrackPlayHistoryRemote,
   resolveTrackById,
   resolveTrackStream,
   searchTracks,
@@ -92,6 +93,23 @@ import waveCss from './wave/wave.css';
 const WAVE_HOST_ID = 'ouwave-wave-host';
 const EQ_HOST_ID = 'ouwave-eq-host';
 const KARAOKE_HOST_ID = 'ouwave-karaoke-host';
+const HISTORY_HOST_ID = 'ouwave-history-host';
+
+function isHistoryRoute(pathname: string): boolean {
+  const clean = pathname.replace(/\/+$/, '').toLowerCase();
+  return clean === '/you/history' || clean === '/library/history';
+}
+
+function fmtRelativeRu(ts: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'только что';
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return `${min} мин назад`;
+  const hrs = Math.floor(min / 60);
+  if (hrs < 24) return `${hrs} ч назад`;
+  const days = Math.floor(hrs / 24);
+  return `${days} дн назад`;
+}
 
 function isWaveRoute(pathname: string): boolean {
   const clean = pathname.replace(/\/+$/, '') || '/';
@@ -126,6 +144,10 @@ function detectSiteFontFamily(): string {
 class OuWaveContentApp {
   private theme: SiteTheme = 'dark';
   private eqSettings: EqualizerSettings = DEFAULT_EQ_SETTINGS;
+  private tasteOnlyMode = false;
+  private historyReportedTrackId: number | null = null;
+  private historyHost: HTMLDivElement | null = null;
+  private historyMountRoot: HTMLElement | null = null;
   private nativeEqStatus: NativeEqStatus = 'idle';
   private session: SessionInfo = { clientId: null, oauthToken: null, currentUser: null };
   private filters: WaveFilters = { ...DEFAULT_WAVE_FILTERS };
@@ -317,6 +339,7 @@ class OuWaveContentApp {
     // Load initial persisted settings
     const stored = await getStorageValues();
     this.eqSettings = stored.equalizer;
+    this.tasteOnlyMode = stored.tasteOnlyMode;
     this.domOptimizer.setEnabled(stored.ramOptimizationEnabled);
     this.adBlocker.setEnabled(stored.adBlockEnabled);
     this.supporterBadges.start();
@@ -353,6 +376,10 @@ class OuWaveContentApp {
       if (changes[STORAGE_KEYS.adBlockEnabled]) {
         this.adBlocker.setEnabled(Boolean(changes[STORAGE_KEYS.adBlockEnabled].newValue));
       }
+      if (changes[STORAGE_KEYS.tasteOnlyMode]) {
+        this.tasteOnlyMode = Boolean(changes[STORAGE_KEYS.tasteOnlyMode].newValue);
+        this.renderWave();
+      }
       if (changes[STORAGE_KEYS.equalizer]?.newValue) {
         this.eqSettings = changes[STORAGE_KEYS.equalizer].newValue as EqualizerSettings;
         this.player?.updateEqSettings(this.eqSettings);
@@ -381,9 +408,13 @@ class OuWaveContentApp {
       }
       const needWave = isWaveRoute(location.pathname) && !this.waveHost?.isConnected;
       const needEq = isSettingsRoute(location.pathname) && !this.eqHost?.isConnected;
-      if (hrefChanged || needWave || needEq) {
+      const needHistory = isHistoryRoute(location.pathname) && !this.historyHost?.isConnected;
+      if (hrefChanged || needWave || needEq || needHistory) {
         this.syncMounts();
       } else {
+        if (this.waveOwnsBottomBar && this.playing) {
+          this.syncBottomBar();
+        }
         // Keep lyrics buttons up to date when native SC track changes inside the bottom player
         void this.probeTrackPageLyrics();
         void this.probeBottomPlayerLyrics();
@@ -412,6 +443,16 @@ class OuWaveContentApp {
           this.currentTime = s.currentTime;
           this.duration = s.duration;
           this.buffered = s.buffered;
+          // Report genuine My Wave listen (>= 8s) to SC personal play-history once per activation
+          if (
+            s.playing &&
+            s.currentTime >= 8 &&
+            this.currentTrack &&
+            this.historyReportedTrackId !== this.currentTrack.id
+          ) {
+            this.historyReportedTrackId = this.currentTrack.id;
+            void recordTrackPlayHistoryRemote(this.currentTrack.id, this.session);
+          }
           this.renderWave();
         },
         onEnded: () => {
@@ -454,10 +495,15 @@ class OuWaveContentApp {
       case 'ROUTE_CHANGE':
         this.syncMounts();
         break;
-      case 'NATIVE_EQ_STATUS':
-        this.nativeEqStatus = (data.status as NativeEqStatus) ?? 'idle';
-        this.renderEq();
+      case 'NATIVE_EQ_STATUS': {
+        const nextStatus = (data.status as NativeEqStatus) ?? 'idle';
+        const fromIframe = Boolean(data.fromIframe);
+        if (nextStatus === 'connected' || this.nativeEqStatus !== 'connected' || !fromIframe) {
+          this.nativeEqStatus = nextStatus;
+          this.renderEq();
+        }
         break;
+      }
       case 'NATIVE_PLAYING':
         // Mutual pause: SC native player started -> softly pause My Wave and release bottom player/track hero
         this.waveOwnsBottomBar = false;
@@ -929,28 +975,35 @@ class OuWaveContentApp {
     // Mutual pause native SC player
     this.postToMain({ type: 'PAUSE_NATIVE' });
 
-    if (pushToHistory && this.currentTrack) {
-      const prevHistItem: SessionHistoryItem = {
-        trackId: this.currentTrack.id,
-        title: this.currentTrack.title,
-        artist: this.currentTrack.user?.username ?? '',
-        artistId: this.currentTrack.user_id,
-        artworkUrl: upgradeArtworkUrl(this.currentTrack.artwork_url, 't200x200'),
-        permalinkUrl: this.currentTrack.permalink_url,
-        artistUrl: this.currentTrack.user?.permalink_url ?? '',
-        duration: this.currentTrack.duration,
-        playedAt: Date.now(),
-        genre: normalizeGenre(this.currentTrack.genre),
-      };
-      await pushSessionHistory(prevHistItem);
-      this.sessionHistoryList = [prevHistItem, ...this.sessionHistoryList].slice(0, 200);
-    }
-
     this.currentTrack = stream.track;
     this.currentStream = stream;
     this.waveOwnsBottomBar = true;
     this.rewardedSeekOrReplay = false;
+    this.historyReportedTrackId = null;
     this.loading = true;
+
+    // Immediately record the started track into local session history (dedup within 60s)
+    if (pushToHistory) {
+      const top = this.sessionHistoryList[0];
+      const now = Date.now();
+      if (!top || top.trackId !== stream.track.id || now - top.playedAt > 60_000) {
+        const histItem: SessionHistoryItem = {
+          trackId: stream.track.id,
+          title: stream.track.title,
+          artist: stream.track.user?.username ?? '',
+          artistId: stream.track.user_id,
+          artworkUrl: upgradeArtworkUrl(stream.track.artwork_url, 't200x200'),
+          permalinkUrl: stream.track.permalink_url,
+          artistUrl: stream.track.user?.permalink_url ?? '',
+          duration: stream.track.duration,
+          playedAt: now,
+          genre: normalizeGenre(stream.track.genre, stream.track.tag_list),
+        };
+        await pushSessionHistory(histItem);
+        this.sessionHistoryList = [histItem, ...this.sessionHistoryList].slice(0, 200);
+        if (this.historyHost?.isConnected) this.renderHistoryCard();
+      }
+    }
 
     const hist = await getTrackHistoryRecord(stream.track.id);
     this.currentLiked = Boolean(hist?.liked);
@@ -1083,12 +1136,14 @@ class OuWaveContentApp {
     this.currentLiked = nextLiked;
     this.renderWave();
 
-    const remote = await setTrackLikeRemote(this.currentTrack.id, nextLiked, this.session);
-    if (remote.needsAuth) {
-      this.currentLiked = !nextLiked;
-      this.renderWave();
-      this.showStatus('Войдите в SoundCloud, чтобы синхронизировать лайки', 3500);
-      return;
+    if (!this.tasteOnlyMode) {
+      const remote = await setTrackLikeRemote(this.currentTrack.id, nextLiked, this.session);
+      if (remote.needsAuth) {
+        this.currentLiked = !nextLiked;
+        this.renderWave();
+        this.showStatus('Войдите в SoundCloud, чтобы синхронизировать лайки', 3500);
+        return;
+      }
     }
 
     const delta = nextLiked ? scoreLike() : scoreUnlike();
@@ -1100,7 +1155,16 @@ class OuWaveContentApp {
       delta.outcome,
       { liked: nextLiked },
     );
-    this.showStatus(nextLiked ? 'Лайк добавлен (+5 артист, +3 жанр)' : 'Лайк снят', 2400);
+    if (this.tasteOnlyMode) {
+      this.showStatus(
+        nextLiked
+          ? 'Нравится учтено для волны (без лайка в SC)'
+          : 'Оценка снята',
+        2400,
+      );
+    } else {
+      this.showStatus(nextLiked ? 'Лайк добавлен (+5 артист, +3 жанр)' : 'Лайк снят', 2400);
+    }
   }
 
   private async handleDislike(): Promise<void> {
@@ -1708,6 +1772,12 @@ class OuWaveContentApp {
       this.unmountEq();
     }
 
+    if (isHistoryRoute(path)) {
+      this.mountHistoryCard();
+    } else {
+      this.unmountHistoryCard();
+    }
+
     this.syncBottomBar();
     void this.probeTrackPageLyrics();
     void this.probeBottomPlayerLyrics();
@@ -1730,7 +1800,7 @@ class OuWaveContentApp {
       {
         track: this.currentTrack,
         playing: this.playing,
-        liked: this.currentLiked,
+        liked: this.tasteOnlyMode ? false : this.currentLiked,
         currentTime: this.currentTime,
         duration: this.duration,
         volume: this.player?.getVolume() ?? readSoundCloudVolume(),
@@ -1744,7 +1814,7 @@ class OuWaveContentApp {
         track: this.currentTrack,
         active: true,
         playing: this.playing,
-        liked: this.currentLiked,
+        liked: this.tasteOnlyMode ? false : this.currentLiked,
         currentTime: this.currentTime,
         duration: this.duration,
       });
@@ -1800,6 +1870,97 @@ class OuWaveContentApp {
     }
   }
 
+  private mountHistoryCard(): void {
+    try {
+      const content = document.querySelector('#content');
+      if (!content) return;
+      const anchor = content.querySelector('.l-fluid-fixed') ?? content.firstElementChild;
+      const parent = anchor?.parentElement ?? content;
+
+      if (!this.historyHost) {
+        const host = document.createElement('div');
+        host.id = HISTORY_HOST_ID;
+        const shadow = host.attachShadow({ mode: 'open' });
+        const style = document.createElement('style');
+        style.textContent = `
+          :host { display: block; width: 100%; max-width: 1240px; margin: 16px auto 10px; padding: 0 20px; box-sizing: border-box; font-family: var(--ow-font, system-ui, sans-serif); }
+          .hw-card { border-radius: 10px; border: 1px solid rgba(255,255,255,0.1); background: #18181b; color: #f4f4f5; padding: 14px 16px; }
+          .hw-card[data-theme="light"] { background: #ffffff; color: #18181b; border-color: rgba(0,0,0,0.1); }
+          .hw-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+          .hw-title { font-size: 14px; font-weight: 700; margin: 0; }
+          .hw-sub { font-size: 11.5px; opacity: 0.65; }
+          .hw-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; max-height: 280px; overflow-y: auto; }
+          .hw-item { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 7px; text-decoration: none; color: inherit; background: rgba(255,255,255,0.04); transition: background 0.14s ease; }
+          .hw-card[data-theme="light"] .hw-item { background: rgba(0,0,0,0.035); }
+          .hw-item:hover { background: rgba(255,85,0,0.16); }
+          .hw-art { width: 38px; height: 38px; border-radius: 5px; object-fit: cover; flex-shrink: 0; background: #27272a; }
+          .hw-meta { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+          .hw-name { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .hw-artist { font-size: 11px; opacity: 0.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .hw-empty { font-size: 12px; opacity: 0.65; padding: 6px 0; }
+        `;
+        shadow.appendChild(style);
+        const mount = document.createElement('div');
+        shadow.appendChild(mount);
+        this.historyHost = host;
+        this.historyMountRoot = mount;
+      }
+
+      this.applyHostFont(this.historyHost);
+      if (!this.historyHost.isConnected) {
+        if (anchor && anchor.parentElement === parent) {
+          parent.insertBefore(this.historyHost, anchor);
+        } else {
+          parent.prepend(this.historyHost);
+        }
+      }
+      this.renderHistoryCard();
+    } catch {
+      // Never block SPA navigation
+    }
+  }
+
+  private unmountHistoryCard(): void {
+    if (this.historyHost?.isConnected) {
+      this.historyHost.remove();
+    }
+  }
+
+  private renderHistoryCard(): void {
+    if (!this.historyMountRoot || !this.historyHost?.isConnected) return;
+    const items = this.sessionHistoryList.slice(0, 30);
+    render(
+      <section class="hw-card" data-theme={this.theme} aria-label="История Моей волны">
+        <div class="hw-head">
+          <h2 class="hw-title">Прослушано в Моей волне ({this.sessionHistoryList.length})</h2>
+          <span class="hw-sub">Локальная история ouWave</span>
+        </div>
+        {items.length === 0 ? (
+          <div class="hw-empty">Пока нет треков — включите «Мою волну» на главной странице.</div>
+        ) : (
+          <div class="hw-list">
+            {items.map((item) => (
+              <a
+                key={`${item.trackId}-${item.playedAt}`}
+                class="hw-item"
+                href={item.permalinkUrl || '#'}
+              >
+                <img class="hw-art" src={item.artworkUrl || ''} alt="" loading="lazy" />
+                <div class="hw-meta">
+                  <span class="hw-name">{item.title}</span>
+                  <span class="hw-artist">
+                    {item.artist} · {fmtRelativeRu(item.playedAt)}
+                  </span>
+                </div>
+              </a>
+            ))}
+          </div>
+        )}
+      </section>,
+      this.historyMountRoot,
+    );
+  }
+
   private renderWave(): void {
     this.syncBottomBar();
     if (this.karaokeOpen && this.karaokeTarget?.source === 'wave') {
@@ -1824,6 +1985,7 @@ class OuWaveContentApp {
         statusMessage={this.statusMessage}
         syncPulse={this.syncPulse}
         hasLyrics={Boolean(this.waveLyrics)}
+        tasteOnlyMode={this.tasteOnlyMode}
         audioFx={this.audioFx}
         getAudioBands={() =>
           this.player?.getAudioBands() ?? { bass: 0, mid: 0, treble: 0, beat: 0 }

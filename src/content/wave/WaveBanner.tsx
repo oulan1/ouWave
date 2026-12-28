@@ -31,6 +31,7 @@ export interface WaveBannerProps {
   statusMessage: string | null;
   syncPulse?: boolean;
   hasLyrics?: boolean;
+  tasteOnlyMode?: boolean;
   audioFx: WaveAudioFx;
   getAudioBands: () => { bass: number; mid: number; treble: number; beat: number };
   onTogglePlay: () => void;
@@ -439,14 +440,28 @@ export function WaveBanner(props: WaveBannerProps) {
             <button
               type="button"
               class={`ow-icon-btn ${props.liked ? 'active' : ''}`}
-              title={props.liked ? 'Убрать лайк' : 'Нравится (синхр. с SoundCloud)'}
-              aria-label="Лайк"
+              title={
+                props.tasteOnlyMode
+                  ? props.liked
+                    ? 'Убрать оценку (только для волны)'
+                    : 'Нравится (только для волны, без лайка в SC)'
+                  : props.liked
+                    ? 'Убрать лайк'
+                    : 'Нравится (синхр. с SoundCloud)'
+              }
+              aria-label={props.tasteOnlyMode ? 'Нравится' : 'Лайк'}
               disabled={!props.track}
               onClick={props.onToggleLike}
             >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill={props.liked ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2">
-                <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
-              </svg>
+              {props.tasteOnlyMode ? (
+                <svg width="16" height="16" viewBox="0 0 24 24" fill={props.liked ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2">
+                  <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
+                </svg>
+              ) : (
+                <svg width="17" height="17" viewBox="0 0 24 24" fill={props.liked ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2">
+                  <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+                </svg>
+              )}
             </button>
 
             <button

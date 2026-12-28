@@ -44,6 +44,7 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
     STORAGE_KEYS.localizerEnabled,
     STORAGE_KEYS.ramOptimizationEnabled,
     STORAGE_KEYS.adBlockEnabled,
+    STORAGE_KEYS.tasteOnlyMode,
     STORAGE_KEYS.equalizer,
     STORAGE_KEYS.updateCache,
   ]);
@@ -61,6 +62,10 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
       typeof raw[STORAGE_KEYS.adBlockEnabled] === 'boolean'
         ? raw[STORAGE_KEYS.adBlockEnabled]
         : true,
+    tasteOnlyMode:
+      typeof raw[STORAGE_KEYS.tasteOnlyMode] === 'boolean'
+        ? raw[STORAGE_KEYS.tasteOnlyMode]
+        : false,
     equalizer: sanitizeEqSettings(raw[STORAGE_KEYS.equalizer]),
     updateCache:
       raw[STORAGE_KEYS.updateCache] && typeof raw[STORAGE_KEYS.updateCache] === 'object'
@@ -79,6 +84,10 @@ export async function setRamOptimizationEnabled(enabled: boolean): Promise<void>
 
 export async function setAdBlockEnabled(enabled: boolean): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEYS.adBlockEnabled]: enabled });
+}
+
+export async function setTasteOnlyMode(enabled: boolean): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.tasteOnlyMode]: enabled });
 }
 
 export async function getEqualizerSettings(): Promise<EqualizerSettings> {

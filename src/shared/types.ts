@@ -158,6 +158,7 @@ export interface ExtensionSettings {
   localizerEnabled: boolean;
   ramOptimizationEnabled: boolean;
   adBlockEnabled: boolean;
+  tasteOnlyMode: boolean;
   equalizer: EqualizerSettings;
   updateCache: UpdateCache;
 }
@@ -166,6 +167,7 @@ export const STORAGE_KEYS = {
   localizerEnabled: 'ouwave_localizer_enabled',
   ramOptimizationEnabled: 'ouwave_ram_opt_enabled',
   adBlockEnabled: 'ouwave_adblock_enabled',
+  tasteOnlyMode: 'ouwave_taste_only_mode',
   equalizer: 'ouwave_eq_settings',
   updateCache: 'ouwave_update_cache',
 } as const;

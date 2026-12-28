@@ -5,6 +5,7 @@ import {
   setAdBlockEnabled,
   setLocalizerEnabled,
   setRamOptimizationEnabled,
+  setTasteOnlyMode,
 } from '../shared/storage';
 import type {
   EqualizerSettings,
@@ -27,7 +28,7 @@ function fmtDurationRu(sec: number): string {
 
 const REPO_URL = 'https://github.com/oulan1/ouWave';
 const WIN_UPDATE_CMD =
-  'powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/oulan1/ouWave/main/scripts/update.ps1 | iex"';
+  'powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; iex (irm \'https://raw.githubusercontent.com/oulan1/ouWave/main/scripts/update.ps1\')"';
 
 function formatMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
@@ -79,6 +80,7 @@ export function App() {
   const [localizerOn, setLocalizerOn] = useState(true);
   const [ramOptOn, setRamOptOn] = useState(true);
   const [adBlockOn, setAdBlockOn] = useState(true);
+  const [tasteOnlyOn, setTasteOnlyOn] = useState(false);
   const [eqSettings, setEqSettings] = useState<EqualizerSettings | null>(null);
   const [updateCache, setUpdateCache] = useState<UpdateCache | null>(null);
   const [memStats, setMemStats] = useState<MemoryStats | null>(null);
@@ -132,6 +134,7 @@ export function App() {
       setLocalizerOn(vals.localizerEnabled);
       setRamOptOn(vals.ramOptimizationEnabled);
       setAdBlockOn(vals.adBlockEnabled);
+      setTasteOnlyOn(vals.tasteOnlyMode);
       setEqSettings(vals.equalizer);
       setUpdateCache(vals.updateCache);
 
@@ -177,6 +180,11 @@ export function App() {
     await setAdBlockEnabled(next);
   };
 
+  const handleToggleTasteOnly = async (next: boolean) => {
+    setTasteOnlyOn(next);
+    await setTasteOnlyMode(next);
+  };
+
   const handleTrimNow = async () => {
     setTrimStatus('Чищу…');
     try {
@@ -202,17 +210,21 @@ export function App() {
 
   const handlePerformUpdate = async () => {
     setShowTopGuide(true);
-    await handleCopyUpdateCmd();
-    window.setTimeout(() => {
-      chrome.runtime.sendMessage({ type: 'OPEN_EXTENSIONS_TAB' }).catch(() => {});
-    }, 350);
+    const ok = await handleCopyUpdateCmd();
+    if (ok) {
+      window.setTimeout(() => {
+        chrome.runtime.sendMessage({ type: 'OPEN_EXTENSIONS_TAB' }).catch(() => {});
+      }, 450);
+    }
   };
 
   const handleQuickUpdate = async () => {
-    await handleCopyUpdateCmd();
-    window.setTimeout(() => {
-      chrome.runtime.sendMessage({ type: 'OPEN_EXTENSIONS_TAB' }).catch(() => {});
-    }, 400);
+    const ok = await handleCopyUpdateCmd();
+    if (ok) {
+      window.setTimeout(() => {
+        chrome.runtime.sendMessage({ type: 'OPEN_EXTENSIONS_TAB' }).catch(() => {});
+      }, 500);
+    }
   };
 
   const handleDownloadZip = () => {
@@ -240,12 +252,13 @@ export function App() {
     }
   };
 
-  const handleCopyUpdateCmd = async () => {
+  const handleCopyUpdateCmd = async (): Promise<boolean> => {
     const ok = await copyTextToClipboard(WIN_UPDATE_CMD);
     if (ok) {
       setCopiedCmd(true);
       window.setTimeout(() => setCopiedCmd(false), 2600);
     }
+    return ok;
   };
 
   const handleUnmute = async (artistId: number) => {
@@ -383,6 +396,21 @@ export function App() {
               type="checkbox"
               checked={localizerOn}
               onChange={(e) => void handleToggleLocalizer((e.target as HTMLInputElement).checked)}
+            />
+            <span class="pp-switch-track" />
+          </label>
+        </div>
+
+        <div class="pp-row" style="padding-top:6px;border-top:1px solid var(--border);">
+          <div class="pp-row-text">
+            <span class="pp-label">Только рекомендации (без лайков SC)</span>
+            <span class="pp-hint">👍 / 👎 обучают волну локально, без лайков в аккаунте</span>
+          </div>
+          <label class="pp-switch">
+            <input
+              type="checkbox"
+              checked={tasteOnlyOn}
+              onChange={(e) => void handleToggleTasteOnly((e.target as HTMLInputElement).checked)}
             />
             <span class="pp-switch-track" />
           </label>
