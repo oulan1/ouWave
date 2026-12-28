@@ -243,8 +243,7 @@ export function App() {
 
   const handlePerformUpdate = async () => {
     setShowTopGuide(true);
-    await handleCopyUpdateCmd();
-    await openExtNow();
+    await handleQuickUpdate();
   };
 
   const handleQuickUpdate = async () => {
@@ -330,23 +329,33 @@ export function App() {
           </svg>
           <span>Открыть SoundCloud</span>
         </button>
-        <button
-          type="button"
-          class="pp-update-btn"
-          onClick={() => void handleQuickUpdate()}
-          title="Скачать ouWave-Updater.exe и открыть chrome://extensions"
-        >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
-            <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
-          </svg>
-          <span>
-            {copiedCmd
-              ? 'Открываю chrome://extensions…'
-              : showUpdateButton
-                ? `Обновить до v${updateCache!.latestVersion}`
-                : 'Обновить (скачать .exe)'}
-          </span>
-        </button>
+        {showUpdateButton ? (
+          <button
+            type="button"
+            class="pp-update-btn"
+            onClick={() => void handleQuickUpdate()}
+            title="Скачать ouWave-Updater.exe и открыть chrome://extensions"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+              <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+            </svg>
+            <span>
+              {copiedCmd
+                ? 'Открываю chrome://extensions…'
+                : `Обновить до v${updateCache!.latestVersion} (.exe)`}
+            </span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            class="pp-small-btn"
+            style="width:100%;height:36px;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:12.5px;"
+            onClick={() => void openExtNow()}
+            title="Открыть chrome://extensions"
+          >
+            <span>Открыть расширения</span>
+          </button>
+        )}
       </div>
     );
   }
