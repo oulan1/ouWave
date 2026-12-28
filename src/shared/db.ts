@@ -1,4 +1,5 @@
 import { isDisplayableGenre } from './genres';
+import type { ParsedLyrics } from './lyrics';
 import { computeListeningStats } from './stats';
 import {
   DEFAULT_WAVE_FILTERS,
@@ -9,6 +10,8 @@ import {
   type MutedArtistRecord,
   type ScScoringState,
   type SessionHistoryItem,
+  type SmartMixId,
+  type SmartMixRecord,
   type TrackHistoryRecord,
   type WaveDashboardData,
   type WaveFilters,
@@ -16,11 +19,22 @@ import {
 } from './types';
 
 export const DB_NAME = 'ouwave_db';
-export const DB_VERSION = 3;
+export const DB_VERSION = 4;
 export const MAX_SESSION_HISTORY = 200;
+export const MAX_LYRICS_CACHE = 300;
+export const NEGATIVE_LYRICS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const SMART_MIX_TTL_MS = 24 * 60 * 60 * 1000;
 export const WEEKLY_DECAY_FACTOR = 0.92;
 export const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const RETENTION_35D_MS = 35 * 24 * 60 * 60 * 1000;
+
+export interface CachedLyricsRecord {
+  key: string;
+  lyrics: ParsedLyrics | null;
+  cachedAt: number;
+  lastAccessedAt: number;
+  expiresAt: number; // 0 for never-expiring found lyrics; >0 for negative miss TTL
+}
 
 export const STORES = {
   weightsArtists: 'weights_artists',
@@ -33,6 +47,8 @@ export const STORES = {
   settings: 'settings',
   listenEvents: 'listen_events',
   artworkCache: 'artwork_cache',
+  lyricsCache: 'lyrics_cache',
+  smartMixes: 'smart_mixes',
 } as const;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -82,6 +98,13 @@ function openDatabase(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORES.artworkCache)) {
         db.createObjectStore(STORES.artworkCache, { keyPath: 'trackId' });
+      }
+      if (!db.objectStoreNames.contains(STORES.lyricsCache)) {
+        const lc = db.createObjectStore(STORES.lyricsCache, { keyPath: 'key' });
+        lc.createIndex('lastAccessedAt', 'lastAccessedAt', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORES.smartMixes)) {
+        db.createObjectStore(STORES.smartMixes, { keyPath: 'id' });
       }
     };
 
@@ -659,9 +682,104 @@ export async function clearSessionHistory(): Promise<void> {
   await txComplete(tx);
 }
 
+export async function getCachedLyrics(
+  key: string,
+  now = Date.now(),
+): Promise<{ hit: boolean; value: ParsedLyrics | null }> {
+  if (!key) return { hit: false, value: null };
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.lyricsCache, 'readwrite');
+  const store = tx.objectStore(STORES.lyricsCache);
+  const rec = await reqToPromise<CachedLyricsRecord | undefined>(store.get(key));
+  if (!rec) {
+    await txComplete(tx);
+    return { hit: false, value: null };
+  }
+  if (rec.expiresAt > 0 && rec.expiresAt <= now) {
+    store.delete(key);
+    await txComplete(tx);
+    return { hit: false, value: null };
+  }
+  // Touch LRU timestamp
+  store.put({ ...rec, lastAccessedAt: now });
+  await txComplete(tx);
+  return { hit: true, value: rec.lyrics };
+}
+
+export async function putCachedLyrics(
+  key: string,
+  lyrics: ParsedLyrics | null,
+  now = Date.now(),
+): Promise<void> {
+  if (!key) return;
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.lyricsCache, 'readwrite');
+  const store = tx.objectStore(STORES.lyricsCache);
+  const record: CachedLyricsRecord = {
+    key,
+    lyrics,
+    cachedAt: now,
+    lastAccessedAt: now,
+    expiresAt: lyrics ? 0 : now + NEGATIVE_LYRICS_TTL_MS,
+  };
+  store.put(record);
+
+  await new Promise<void>((resolve, reject) => {
+    const countReq = store.count();
+    countReq.onerror = () => reject(countReq.error);
+    countReq.onsuccess = () => {
+      const count = countReq.result;
+      if (count <= MAX_LYRICS_CACHE) {
+        resolve();
+        return;
+      }
+      let toDelete = count - MAX_LYRICS_CACHE;
+      const idx = store.index('lastAccessedAt');
+      const cursorReq = idx.openCursor();
+      cursorReq.onerror = () => reject(cursorReq.error);
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (cursor && toDelete > 0) {
+          cursor.delete();
+          toDelete -= 1;
+          cursor.continue();
+        } else {
+          resolve();
+        }
+      };
+    };
+  });
+
+  await txComplete(tx);
+}
+
+export async function clearLyricsCache(): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.lyricsCache, 'readwrite');
+  tx.objectStore(STORES.lyricsCache).clear();
+  await txComplete(tx);
+}
+
+export async function getSmartMix(id: SmartMixId): Promise<SmartMixRecord | null> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.smartMixes, 'readonly');
+  const rec = await reqToPromise<SmartMixRecord | undefined>(
+    tx.objectStore(STORES.smartMixes).get(id),
+  );
+  return rec ?? null;
+}
+
+export async function saveSmartMix(mix: SmartMixRecord): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.smartMixes, 'readwrite');
+  tx.objectStore(STORES.smartMixes).put(mix);
+  await txComplete(tx);
+}
+
 export async function resetAllWaveData(options?: { preserveBaseline?: boolean }): Promise<void> {
   const db = await openDatabase();
-  const storeNames = Object.values(STORES);
+  // Preserve cached lyrics across wave resets so karaoke stays instant
+  const storeNames = Object.values(STORES).filter((s) => s !== STORES.lyricsCache);
   const tx = db.transaction(storeNames, 'readwrite');
   const preserveBaseline = Boolean(options?.preserveBaseline);
 

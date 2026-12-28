@@ -17,9 +17,13 @@ export interface SettingsEqualizerProps {
   nativeStatus: NativeEqStatus;
   oledEnabled: boolean;
   snowEnabled: boolean;
+  crossfadeSeconds: number;
+  liquidGlassIntensity: number;
   onChange: (next: EqualizerSettings) => void;
   onToggleOled: (enabled: boolean) => void;
   onToggleSnow: (enabled: boolean) => void;
+  onChangeCrossfade: (seconds: number) => void;
+  onChangeLiquidGlass: (intensity: number) => void;
 }
 
 function fmtDb(v: number): string {
@@ -34,9 +38,13 @@ export function SettingsEqualizer({
   nativeStatus,
   oledEnabled,
   snowEnabled,
+  crossfadeSeconds,
+  liquidGlassIntensity,
   onChange,
   onToggleOled,
   onToggleSnow,
+  onChangeCrossfade,
+  onChangeLiquidGlass,
 }: SettingsEqualizerProps) {
   const [presetName, setPresetName] = useState('');
 
@@ -110,6 +118,7 @@ export function SettingsEqualizer({
       class="eq-card"
       data-theme={theme}
       data-oled={oledEnabled && theme === 'dark' ? '1' : undefined}
+      data-lg={liquidGlassIntensity > 0 ? '1' : undefined}
       aria-label="Эквалайзер"
     >
       <div class="eq-header">
@@ -272,6 +281,53 @@ export function SettingsEqualizer({
             />
             <span class="eq-switch-track" />
           </label>
+        </div>
+
+        <div class="eq-extra-item eq-extra-item--slider">
+          <div class="eq-extra-top">
+            <div class="eq-extra-text">
+              <span class="eq-extra-title">Жидкое стекло</span>
+              <span class="eq-extra-desc">Преломление, дисперсия и блик на панелях SC (Liquid Glass)</span>
+            </div>
+            <span class="eq-extra-val">
+              {liquidGlassIntensity > 0 ? `${liquidGlassIntensity}%` : 'Выкл'}
+            </span>
+          </div>
+          <input
+            type="range"
+            class="eq-hslider"
+            min={0}
+            max={100}
+            step={5}
+            value={liquidGlassIntensity}
+            aria-label="Сила жидкого стекла"
+            onInput={(e) => onChangeLiquidGlass(Number((e.target as HTMLInputElement).value))}
+          />
+        </div>
+
+        <div class="eq-extra-item eq-extra-item--slider">
+          <div class="eq-extra-top">
+            <div class="eq-extra-text">
+              <span class="eq-extra-title">Кроссфейд (Моя волна)</span>
+              <span class="eq-extra-desc">Авто-сведение в конце трека; при скипе — 0.35 сек. Для родного плеера SC недоступен.</span>
+            </div>
+            <span class="eq-extra-val">
+              {crossfadeSeconds >= 2 ? `${crossfadeSeconds} сек` : 'Выкл'}
+            </span>
+          </div>
+          <input
+            type="range"
+            class="eq-hslider"
+            min={0}
+            max={8}
+            step={1}
+            value={crossfadeSeconds}
+            aria-label="Длительность кроссфейда"
+            onInput={(e) => {
+              const raw = Number((e.target as HTMLInputElement).value);
+              onChangeCrossfade(raw === 1 ? 2 : raw);
+            }}
+          />
         </div>
       </div>
     </section>

@@ -20,23 +20,55 @@ export interface WaveAudioCallbacks {
   onSeekBack: (deltaSeconds: number) => void;
   onPrevAction: () => void;
   onNextAction: () => void;
+  onRequestCrossfade?: (remainingSeconds: number) => void;
+}
+
+/** Equal-power crossfade gains so combined perceived loudness stays flat across the fade. */
+export function equalPowerGains(progress: number): { outgoing: number; incoming: number } {
+  const p = Math.max(0, Math.min(1, progress));
+  return {
+    outgoing: Math.cos((p * Math.PI) / 2),
+    incoming: Math.sin((p * Math.PI) / 2),
+  };
+}
+
+export function shouldTriggerCrossfade(
+  currentTime: number,
+  duration: number,
+  crossfadeSeconds: number,
+): boolean {
+  if (crossfadeSeconds < 2) return false;
+  if (!Number.isFinite(duration) || duration <= crossfadeSeconds * 2 + 1) return false;
+  const remaining = duration - currentTime;
+  return remaining > 0.25 && remaining <= crossfadeSeconds;
+}
+
+interface AudioDeck {
+  audio: HTMLAudioElement;
+  hls: Hls | null;
+  gainNode: GainNode | null;
+  stream: ResolvedTrackStream | null;
+  retriedWithoutCors: boolean;
+  audioReactive: boolean;
+  loading: boolean;
+  maxObservedTime: number;
+  listenedSeconds: number;
+  lastTickTime: number | null;
+  crossfadeRequested: boolean;
 }
 
 export class WaveAudioPlayer {
-  readonly audio: HTMLAudioElement;
-  private hls: Hls | null = null;
+  private decks: [AudioDeck, AudioDeck];
+  private activeIdx: 0 | 1 = 0;
+  private fadingOutIdx: 0 | 1 | null = null;
+  private fadeTimer: number | null = null;
+  private crossfadeSeconds = 0;
+
   private eqEngine: EqualizerAudioEngine | null = null;
   private eqSettings: EqualizerSettings = DEFAULT_EQ_SETTINGS;
   private callbacks: WaveAudioCallbacks;
   private activeObjectUrls = new Set<string>();
   private currentAbort: AbortController | null = null;
-  private currentStream: ResolvedTrackStream | null = null;
-  private retriedWithoutCors = false;
-  private audioReactive = false;
-  private loading = false;
-  private maxObservedTime = 0;
-  private listenedSeconds = 0;
-  private lastTickTime: number | null = null;
   private volume = 0.7;
   private muted = false;
 
@@ -45,86 +77,150 @@ export class WaveAudioPlayer {
     this.eqSettings = initialEq;
     this.volume = Math.max(0, Math.min(1, initialVolume));
 
-    this.audio = document.createElement('audio');
-    this.audio.setAttribute('data-ouwave-player', 'true');
-    this.audio.preload = 'auto';
-    this.audio.volume = this.volume;
-    this.audio.crossOrigin = 'anonymous';
-    this.audio.style.display = 'none';
-    document.documentElement.appendChild(this.audio);
-
-    this.bindAudioEvents();
+    this.decks = [this.createDeck(0), this.createDeck(1)];
     this.bindMediaSession();
   }
 
+  get audio(): HTMLAudioElement {
+    return this.decks[this.activeIdx].audio;
+  }
+
+  private get activeDeck(): AudioDeck {
+    return this.decks[this.activeIdx];
+  }
+
+  private createDeck(index: 0 | 1): AudioDeck {
+    const audio = document.createElement('audio');
+    audio.setAttribute('data-ouwave-player', 'true');
+    audio.setAttribute('data-ouwave-deck', String(index));
+    audio.preload = 'auto';
+    audio.volume = this.muted ? 0 : this.volume;
+    audio.crossOrigin = 'anonymous';
+    audio.style.display = 'none';
+    document.documentElement.appendChild(audio);
+
+    const deck: AudioDeck = {
+      audio,
+      hls: null,
+      gainNode: null,
+      stream: null,
+      retriedWithoutCors: false,
+      audioReactive: false,
+      loading: false,
+      maxObservedTime: 0,
+      listenedSeconds: 0,
+      lastTickTime: null,
+      crossfadeRequested: false,
+    };
+
+    this.bindDeckEvents(deck, index);
+    return deck;
+  }
+
+  setCrossfadeSeconds(seconds: number): void {
+    const n = Number.isFinite(seconds) ? Math.round(seconds) : 0;
+    this.crossfadeSeconds = n <= 0 ? 0 : n < 2 ? 2 : Math.min(8, n);
+  }
+
+  getCrossfadeSeconds(): number {
+    return this.crossfadeSeconds;
+  }
+
+  private getDeckDuration(deck: AudioDeck): number {
+    return Number.isFinite(deck.audio.duration) && deck.audio.duration > 0
+      ? deck.audio.duration
+      : (deck.stream?.track.duration ?? 0) / 1000;
+  }
+
   private emitState(): void {
-    const duration =
-      Number.isFinite(this.audio.duration) && this.audio.duration > 0
-        ? this.audio.duration
-        : (this.currentStream?.track.duration ?? 0) / 1000;
+    const d = this.activeDeck;
+    const duration = this.getDeckDuration(d);
     let buffered = 0;
-    if (this.audio.buffered.length > 0 && duration > 0) {
-      buffered = this.audio.buffered.end(this.audio.buffered.length - 1);
+    if (d.audio.buffered.length > 0 && duration > 0) {
+      buffered = d.audio.buffered.end(d.audio.buffered.length - 1);
     }
 
     this.callbacks.onStateChange({
-      playing: !this.audio.paused && !this.audio.ended,
-      loading: this.loading,
-      currentTime: this.audio.currentTime || 0,
+      playing: !d.audio.paused && !d.audio.ended,
+      loading: d.loading,
+      currentTime: d.audio.currentTime || 0,
       duration,
       buffered,
-      audioReactive: this.audioReactive,
+      audioReactive: d.audioReactive,
     });
   }
 
-  private bindAudioEvents(): void {
-    this.audio.addEventListener('play', () => {
-      this.lastTickTime = this.audio.currentTime;
-      this.emitState();
+  private bindDeckEvents(deck: AudioDeck, index: 0 | 1): void {
+    const isCurrent = () => this.activeIdx === index;
+
+    deck.audio.addEventListener('play', () => {
+      deck.lastTickTime = deck.audio.currentTime;
+      if (isCurrent()) this.emitState();
     });
-    this.audio.addEventListener('pause', () => {
-      this.lastTickTime = null;
-      this.emitState();
+    deck.audio.addEventListener('pause', () => {
+      deck.lastTickTime = null;
+      if (isCurrent()) this.emitState();
     });
-    this.audio.addEventListener('waiting', () => {
-      this.loading = true;
-      this.emitState();
+    deck.audio.addEventListener('waiting', () => {
+      deck.loading = true;
+      if (isCurrent()) this.emitState();
     });
-    this.audio.addEventListener('playing', () => {
-      this.loading = false;
-      this.emitState();
+    deck.audio.addEventListener('playing', () => {
+      deck.loading = false;
+      if (isCurrent()) this.emitState();
     });
-    this.audio.addEventListener('canplay', () => {
-      this.loading = false;
-      this.emitState();
+    deck.audio.addEventListener('canplay', () => {
+      deck.loading = false;
+      if (isCurrent()) this.emitState();
     });
-    this.audio.addEventListener('timeupdate', () => {
-      const nowT = this.audio.currentTime;
-      if (nowT > this.maxObservedTime) this.maxObservedTime = nowT;
-      if (this.lastTickTime !== null && !this.audio.paused) {
-        const dt = nowT - this.lastTickTime;
+    deck.audio.addEventListener('timeupdate', () => {
+      const nowT = deck.audio.currentTime;
+      if (nowT > deck.maxObservedTime) deck.maxObservedTime = nowT;
+      if (deck.lastTickTime !== null && !deck.audio.paused) {
+        const dt = nowT - deck.lastTickTime;
         if (dt > 0 && dt < 2.5) {
-          this.listenedSeconds += dt;
+          deck.listenedSeconds += dt;
         }
       }
-      this.lastTickTime = nowT;
+      deck.lastTickTime = nowT;
+
+      if (!isCurrent()) return;
+
+      // Auto-trigger dual-deck crossfade near end of track
+      const duration = this.getDeckDuration(deck);
+      if (
+        !deck.crossfadeRequested &&
+        this.fadingOutIdx === null &&
+        !deck.audio.paused &&
+        this.callbacks.onRequestCrossfade &&
+        shouldTriggerCrossfade(nowT, duration, this.crossfadeSeconds)
+      ) {
+        deck.crossfadeRequested = true;
+        this.callbacks.onRequestCrossfade(Math.max(0.5, duration - nowT));
+      }
+
       this.emitState();
     });
-    this.audio.addEventListener('ended', () => {
-      this.lastTickTime = null;
-      this.callbacks.onEnded();
-    });
-    this.audio.addEventListener('error', () => {
-      if (this.currentStream && !this.retriedWithoutCors) {
-        // Safe fallback without crossOrigin so audio never breaks on strict CORS CDNs
-        this.retriedWithoutCors = true;
-        this.audioReactive = false;
-        void this.loadStream(this.currentStream, true, true);
+    deck.audio.addEventListener('ended', () => {
+      deck.lastTickTime = null;
+      if (!isCurrent()) {
+        this.cleanupDeck(deck);
         return;
       }
-      this.loading = false;
-      this.emitState();
-      this.callbacks.onError('Не удалось воспроизвести поток. Пробую следующий трек…');
+      this.callbacks.onEnded();
+    });
+    deck.audio.addEventListener('error', () => {
+      if (deck.stream && !deck.retriedWithoutCors) {
+        deck.retriedWithoutCors = true;
+        deck.audioReactive = false;
+        void this.attachStreamToDeck(deck, deck.stream, true, true, isCurrent() ? 1 : 0);
+        return;
+      }
+      deck.loading = false;
+      if (isCurrent()) {
+        this.emitState();
+        this.callbacks.onError('Не удалось воспроизвести поток. Пробую следующий трек…');
+      }
     });
   }
 
@@ -150,13 +246,12 @@ export class WaveAudioPlayer {
         }
       });
     } catch {
-      // Some environments restrict specific handlers
+      // Ignore restricted environments
     }
   }
 
   private updateMediaMetadata(stream: ResolvedTrackStream): void {
     if (!('mediaSession' in navigator)) return;
-    // Reuse the single canonical SC artwork URL so sndcdn.com isn't hit with extra size variants
     const art = stream.track.artwork_url || stream.track.user?.avatar_url || '';
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -170,23 +265,48 @@ export class WaveAudioPlayer {
     }
   }
 
-  private ensureEqAttached(): void {
-    if (this.retriedWithoutCors) {
-      this.audioReactive = false;
+  private applyDeckLevel(deck: AudioDeck, fadeLevel: number): void {
+    const g = Math.max(0, Math.min(1, fadeLevel));
+    const userVol = this.muted ? 0 : this.volume;
+    if (deck.gainNode && this.eqEngine && deck.audioReactive) {
+      deck.audio.volume = userVol;
+      try {
+        deck.gainNode.gain.setTargetAtTime(g, this.eqEngine.context.currentTime, 0.015);
+      } catch {
+        deck.gainNode.gain.value = g;
+      }
+    } else {
+      deck.audio.volume = userVol * g;
+    }
+  }
+
+  private ensureEqAttached(deck: AudioDeck, initialGain = 1): void {
+    if (deck.retriedWithoutCors) {
+      deck.audioReactive = false;
       return;
     }
     try {
       if (!this.eqEngine) {
         this.eqEngine = new EqualizerAudioEngine(this.eqSettings);
       }
-      if (!this.eqEngine.isAttached(this.audio)) {
-        this.eqEngine.attachMediaElement(this.audio);
-      }
+      deck.gainNode = this.eqEngine.attachMediaElementWithGain(deck.audio, initialGain);
       this.eqEngine.applySettings(this.eqSettings);
-      this.audioReactive = true;
+      deck.audioReactive = true;
     } catch {
-      this.audioReactive = false;
+      deck.audioReactive = false;
     }
+  }
+
+  private cancelCrossfade(): void {
+    if (this.fadeTimer !== null) {
+      clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    if (this.fadingOutIdx !== null) {
+      this.cleanupDeck(this.decks[this.fadingOutIdx]);
+      this.fadingOutIdx = null;
+    }
+    this.applyDeckLevel(this.activeDeck, 1);
   }
 
   updateEqSettings(settings: EqualizerSettings): void {
@@ -197,26 +317,23 @@ export class WaveAudioPlayer {
   }
 
   getAudioBands(): { bass: number; mid: number; treble: number; beat: number } {
-    if (!this.eqEngine || !this.audioReactive || this.audio.paused) {
+    if (!this.eqEngine || !this.activeDeck.audioReactive || this.activeDeck.audio.paused) {
       return { bass: 0, mid: 0, treble: 0, beat: 0 };
     }
     return this.eqEngine.getAudioBands();
   }
 
   getEnergyLevel(): number {
-    if (!this.eqEngine || !this.audioReactive || this.audio.paused) return 0;
+    if (!this.eqEngine || !this.activeDeck.audioReactive || this.activeDeck.audio.paused) return 0;
     return this.eqEngine.getEnergyLevel();
   }
 
   getListenedStats(): { listenedSeconds: number; durationSeconds: number; maxTime: number } {
-    const durationSeconds =
-      Number.isFinite(this.audio.duration) && this.audio.duration > 0
-        ? this.audio.duration
-        : (this.currentStream?.track.duration ?? 0) / 1000;
+    const d = this.activeDeck;
     return {
-      listenedSeconds: this.listenedSeconds,
-      durationSeconds,
-      maxTime: this.maxObservedTime,
+      listenedSeconds: d.listenedSeconds,
+      durationSeconds: this.getDeckDuration(d),
+      maxTime: d.maxObservedTime,
     };
   }
 
@@ -226,24 +343,35 @@ export class WaveAudioPlayer {
     return this.currentAbort.signal;
   }
 
-  /** Strict memory cleanup before switching tracks */
-  cleanupCurrentBuffer(): void {
-    if (this.hls) {
+  private cleanupDeck(deck: AudioDeck): void {
+    if (deck.hls) {
       try {
-        this.hls.destroy();
+        deck.hls.destroy();
       } catch {
         // Ignore
       }
-      this.hls = null;
+      deck.hls = null;
     }
-
     try {
-      this.audio.pause();
-      this.audio.removeAttribute('src');
-      this.audio.load();
+      deck.audio.pause();
+      deck.audio.removeAttribute('src');
+      deck.audio.load();
     } catch {
       // Ignore
     }
+    deck.stream = null;
+    deck.loading = false;
+    deck.crossfadeRequested = false;
+    deck.lastTickTime = null;
+    deck.maxObservedTime = 0;
+    deck.listenedSeconds = 0;
+  }
+
+  /** Strict memory cleanup before switching tracks */
+  cleanupCurrentBuffer(): void {
+    this.cancelCrossfade();
+    this.cleanupDeck(this.decks[0]);
+    this.cleanupDeck(this.decks[1]);
 
     for (const url of this.activeObjectUrls) {
       try {
@@ -255,26 +383,24 @@ export class WaveAudioPlayer {
     this.activeObjectUrls.clear();
   }
 
-  async loadStream(
+  private async attachStreamToDeck(
+    deck: AudioDeck,
     stream: ResolvedTrackStream,
-    autoplay = true,
-    disableCors = false,
+    autoplay: boolean,
+    disableCors: boolean,
+    initialGain: number,
   ): Promise<void> {
-    this.cleanupCurrentBuffer();
-    this.currentStream = stream;
-    this.loading = true;
-    if (!disableCors) {
-      this.retriedWithoutCors = false;
-      this.maxObservedTime = 0;
-      this.listenedSeconds = 0;
-      this.lastTickTime = null;
-      this.audio.crossOrigin = 'anonymous';
-    } else {
-      this.audio.removeAttribute('crossorigin');
-    }
+    this.cleanupDeck(deck);
+    deck.stream = stream;
+    deck.loading = true;
+    deck.crossfadeRequested = false;
 
-    this.updateMediaMetadata(stream);
-    this.emitState();
+    if (!disableCors) {
+      deck.retriedWithoutCors = false;
+      deck.audio.crossOrigin = 'anonymous';
+    } else {
+      deck.audio.removeAttribute('crossorigin');
+    }
 
     if (stream.protocol === 'hls' && Hls.isSupported()) {
       const hls = new Hls({
@@ -287,40 +413,116 @@ export class WaveAudioPlayer {
           xhr.withCredentials = false;
         },
       });
-      this.hls = hls;
+      deck.hls = hls;
 
       hls.on(Hls.Events.ERROR, (_evt, data) => {
         if (!data.fatal) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !this.retriedWithoutCors) {
-          this.retriedWithoutCors = true;
-          this.audioReactive = false;
-          void this.loadStream(stream, autoplay, true);
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !deck.retriedWithoutCors) {
+          deck.retriedWithoutCors = true;
+          deck.audioReactive = false;
+          void this.attachStreamToDeck(deck, stream, autoplay, true, initialGain);
         } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
           hls.recoverMediaError();
-        } else {
-          this.loading = false;
+        } else if (deck === this.activeDeck) {
+          deck.loading = false;
           this.emitState();
           this.callbacks.onError('Ошибка HLS-потока. Переключаюсь дальше…');
         }
       });
 
-      hls.attachMedia(this.audio);
+      hls.attachMedia(deck.audio);
       hls.loadSource(stream.streamUrl);
     } else {
-      this.audio.src = stream.streamUrl;
+      deck.audio.src = stream.streamUrl;
     }
 
-    if (!disableCors && !this.audio.hasAttribute('crossorigin')) {
-      this.audio.crossOrigin = 'anonymous';
+    if (!disableCors && !deck.audio.hasAttribute('crossorigin')) {
+      deck.audio.crossOrigin = 'anonymous';
     }
 
     if (!disableCors) {
-      this.ensureEqAttached();
+      this.ensureEqAttached(deck, initialGain);
     }
+    this.applyDeckLevel(deck, initialGain);
 
     if (autoplay) {
-      await this.play();
+      if (this.eqEngine) {
+        await this.eqEngine.resume();
+      }
+      try {
+        await deck.audio.play();
+      } catch {
+        deck.loading = false;
+        if (deck === this.activeDeck) this.emitState();
+      }
     }
+  }
+
+  async loadStream(
+    stream: ResolvedTrackStream,
+    autoplay = true,
+    disableCors = false,
+  ): Promise<void> {
+    this.cleanupCurrentBuffer();
+    this.updateMediaMetadata(stream);
+    await this.attachStreamToDeck(this.activeDeck, stream, autoplay, disableCors, 1);
+    this.emitState();
+  }
+
+  /**
+   * Seamless equal-power dual-deck crossfade (uses setInterval so fades run even in background tabs).
+   */
+  async crossfadeToStream(stream: ResolvedTrackStream, fadeSeconds: number): Promise<void> {
+    const safeFade = Math.max(0, Math.min(8, fadeSeconds));
+    const outgoingIdx = this.activeIdx;
+    const outgoing = this.decks[outgoingIdx];
+
+    if (safeFade < 0.1 || outgoing.audio.paused || !outgoing.stream) {
+      await this.loadStream(stream, true);
+      return;
+    }
+
+    // Stop any prior lingering fade before starting a new one
+    if (this.fadeTimer !== null) {
+      clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    if (this.fadingOutIdx !== null && this.fadingOutIdx !== outgoingIdx) {
+      this.cleanupDeck(this.decks[this.fadingOutIdx]);
+      this.fadingOutIdx = null;
+    }
+
+    const incomingIdx: 0 | 1 = outgoingIdx === 0 ? 1 : 0;
+    const incoming = this.decks[incomingIdx];
+
+    // Switch active deck immediately so UI/MediaSession tracks the incoming song smoothly
+    this.activeIdx = incomingIdx;
+    this.fadingOutIdx = outgoingIdx;
+    this.updateMediaMetadata(stream);
+
+    await this.attachStreamToDeck(incoming, stream, true, false, 0);
+    this.emitState();
+
+    const startedAt = Date.now();
+    const durationMs = Math.max(150, safeFade * 1000);
+
+    this.fadeTimer = window.setInterval(() => {
+      const elapsed = Date.now() - startedAt;
+      const p = Math.min(1, elapsed / durationMs);
+      const { outgoing: outGain, incoming: inGain } = equalPowerGains(p);
+      this.applyDeckLevel(outgoing, outGain);
+      this.applyDeckLevel(incoming, inGain);
+
+      if (p >= 1) {
+        if (this.fadeTimer !== null) {
+          clearInterval(this.fadeTimer);
+          this.fadeTimer = null;
+        }
+        this.cleanupDeck(outgoing);
+        this.fadingOutIdx = null;
+        this.applyDeckLevel(incoming, 1);
+      }
+    }, 35);
   }
 
   async play(): Promise<void> {
@@ -328,26 +530,30 @@ export class WaveAudioPlayer {
       await this.eqEngine.resume();
     }
     try {
-      await this.audio.play();
+      await this.activeDeck.audio.play();
     } catch {
-      this.loading = false;
+      this.activeDeck.loading = false;
       this.emitState();
     }
   }
 
   pause(): void {
-    this.audio.pause();
+    this.cancelCrossfade();
+    this.activeDeck.audio.pause();
     this.emitState();
   }
 
   seekTo(targetSeconds: number): void {
-    const prevTime = this.audio.currentTime || 0;
-    const duration = Number.isFinite(this.audio.duration) ? this.audio.duration : 0;
+    this.cancelCrossfade();
+    const d = this.activeDeck;
+    const prevTime = d.audio.currentTime || 0;
+    const duration = Number.isFinite(d.audio.duration) ? d.audio.duration : 0;
     const clamped = duration > 0 ? Math.max(0, Math.min(duration, targetSeconds)) : Math.max(0, targetSeconds);
 
     const deltaBack = prevTime - clamped;
-    this.audio.currentTime = clamped;
-    this.lastTickTime = clamped;
+    d.audio.currentTime = clamped;
+    d.lastTickTime = clamped;
+    d.crossfadeRequested = false;
     this.emitState();
 
     if (deltaBack > 0) {
@@ -358,7 +564,9 @@ export class WaveAudioPlayer {
   setVolume(vol: number): void {
     const clamped = Math.max(0, Math.min(1, vol));
     this.volume = clamped;
-    this.audio.volume = this.muted ? 0 : clamped;
+    if (this.fadingOutIdx === null) {
+      this.applyDeckLevel(this.activeDeck, 1);
+    }
   }
 
   getVolume(): number {
@@ -367,7 +575,12 @@ export class WaveAudioPlayer {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
-    this.audio.volume = muted ? 0 : this.volume;
+    if (this.fadingOutIdx === null) {
+      this.applyDeckLevel(this.activeDeck, 1);
+    } else {
+      this.decks[0].audio.muted = muted;
+      this.decks[1].audio.muted = muted;
+    }
   }
 
   isMuted(): boolean {
@@ -381,6 +594,7 @@ export class WaveAudioPlayer {
       void this.eqEngine.destroy();
       this.eqEngine = null;
     }
-    this.audio.remove();
+    this.decks[0].audio.remove();
+    this.decks[1].audio.remove();
   }
 }

@@ -6,24 +6,39 @@ import {
 } from '../../shared/artwork-cache';
 import { findExternalArtwork } from '../../shared/artwork-fallback';
 import { getAllCachedArtworks } from '../../shared/db';
-import type { CachedArtworkRecord, SessionHistoryItem } from '../../shared/types';
+import type {
+  CachedArtworkRecord,
+  ScTrack,
+  SessionHistoryItem,
+  SmartMixId,
+  SmartMixRecord,
+} from '../../shared/types';
+import { SMART_MIX_META } from '../../shared/smart-mixes';
 import type { SiteTheme } from '../theme';
 
-const TAB_ID = 'ouwave-history-tab';
+type LibraryTabId = 'history' | SmartMixId;
+
+const TAB_DEFS: { id: LibraryTabId; domId: string; label: string; href: string }[] = [
+  { id: 'history', domId: 'ouwave-history-tab', label: 'История волны', href: '#ouwave-history' },
+  { id: 'daily', domId: 'ouwave-mix-daily-tab', label: 'Микс дня', href: '#ouwave-daily' },
+  { id: 'forgotten', domId: 'ouwave-mix-forgotten-tab', label: 'Забытые лайки', href: '#ouwave-forgotten' },
+  { id: 'discovery', domId: 'ouwave-mix-discovery-tab', label: 'Открытия', href: '#ouwave-discovery' },
+];
+
 const PANEL_HOST_ID = 'ouwave-history-panel-host';
 const STYLE_ID = 'ouwave-history-tab-style';
 
 const TAB_LINK_CSS = `
-  #${TAB_ID} .ouwave-tab-link {
+  .ouwave-lib-tab .ouwave-tab-link {
     cursor: pointer;
     position: relative;
   }
-  #${TAB_ID}.active .ouwave-tab-link,
-  #${TAB_ID} .ouwave-tab-link.active {
+  .ouwave-lib-tab.active .ouwave-tab-link,
+  .ouwave-lib-tab .ouwave-tab-link.active {
     color: #ff5500 !important;
     border-bottom: 2px solid #ff5500 !important;
   }
-  #${TAB_ID}.active .ouwave-tab-link::after {
+  .ouwave-lib-tab.active .ouwave-tab-link::after {
     display: none;
   }
 `;
@@ -100,6 +115,15 @@ const PANEL_CSS = `
   .wh-btn:hover {
     border-color: #ff5500;
     color: #ff5500;
+  }
+  .wh-btn.primary {
+    background: #ff5500;
+    border-color: #ff5500;
+    color: #ffffff;
+  }
+  .wh-btn.primary:hover {
+    filter: brightness(1.08);
+    color: #ffffff;
   }
   .wh-list {
     display: flex;
@@ -276,14 +300,18 @@ function spaNavigate(url: string): void {
 export interface WaveHistoryTabHandlers {
   onPlayItem: (item: SessionHistoryItem) => void;
   onClearHistory: () => void;
+  onLoadMix: (id: SmartMixId, force: boolean) => Promise<SmartMixRecord>;
+  onPlayMixTracks: (tracks: ScTrack[], startIndex: number) => void;
 }
 
 /**
- * Adds a native-styled "История волны" tab right next to "История" inside SoundCloud's
- * Медиатека (/you/*) tab bar, displaying the complete IndexedDB listening history of My Wave.
+ * Adds native-styled "История волны", "Микс дня", "Забытые лайки", and "Открытия" tabs
+ * right next to "История" inside SoundCloud's Медиатека (/you/*) tab bar.
  */
 export class WaveHistoryTab {
-  private open = false;
+  private activeTab: LibraryTabId | null = null;
+  private mixData: Partial<Record<SmartMixId, SmartMixRecord>> = {};
+  private mixLoading = new Set<SmartMixId>();
   private host: HTMLDivElement | null = null;
   private wrap: HTMLDivElement | null = null;
   private hiddenSiblings: HTMLElement[] = [];
@@ -439,6 +467,33 @@ export class WaveHistoryTab {
     }
   }
 
+  private ensureMixLoaded(id: SmartMixId, force = false): void {
+    if (this.mixLoading.has(id)) return;
+    if (!force && this.mixData[id] && this.mixData[id]!.tracks.length > 0) return;
+    this.mixLoading.add(id);
+    this.lastRenderKey = '';
+    if (this.activeTab === id) {
+      this.sync(this.latestItems, this.latestTheme, this.latestFont, this.latestOled);
+    }
+    void this.handlers
+      .onLoadMix(id, force)
+      .then((rec) => {
+        this.mixData[id] = rec;
+      })
+      .finally(() => {
+        this.mixLoading.delete(id);
+        this.lastRenderKey = '';
+        if (this.activeTab === id) {
+          this.sync(this.latestItems, this.latestTheme, this.latestFont, this.latestOled);
+        }
+      });
+  }
+
+  invalidateMixes(): void {
+    this.mixData = {};
+    this.lastRenderKey = '';
+  }
+
   sync(
     items: SessionHistoryItem[],
     theme: SiteTheme,
@@ -452,7 +507,7 @@ export class WaveHistoryTab {
 
     const onLibrary = isLibraryRoute(location.pathname);
     if (!onLibrary) {
-      this.open = false;
+      this.activeTab = null;
       this.restoreHiddenContent();
       return;
     }
@@ -464,60 +519,69 @@ export class WaveHistoryTab {
     const tabList = historyLink?.closest('ul.g-tabs, .g-tabs');
     if (!historyLink || !tabList) return;
 
-    let tabItem = document.getElementById(TAB_ID);
-    if (!tabItem) {
-      tabItem = document.createElement('li');
-      tabItem.id = TAB_ID;
-      tabItem.className = 'g-tabs-item';
-      const link = document.createElement('a');
-      link.className = 'g-tabs-link ouwave-tab-link';
-      link.href = '#ouwave-history';
-      link.textContent = 'История волны';
-      link.addEventListener('click', (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        this.open = true;
-        this.lastRenderKey = '';
-        this.sync(this.latestItems, this.latestTheme, this.latestFont, this.latestOled);
-      });
-      tabItem.appendChild(link);
-      const historyLi = historyLink.closest('li') ?? historyLink;
-      historyLi.after(tabItem);
+    const firstExisting = document.getElementById(TAB_DEFS[0].domId);
+    if (!firstExisting) {
+      let anchorNode: Element = historyLink.closest('li') ?? historyLink;
+      for (const def of TAB_DEFS) {
+        const li = document.createElement('li');
+        li.id = def.domId;
+        li.className = 'g-tabs-item ouwave-lib-tab';
+        const link = document.createElement('a');
+        link.className = 'g-tabs-link ouwave-tab-link';
+        link.href = def.href;
+        link.textContent = def.label;
+        link.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          this.activeTab = def.id;
+          this.lastRenderKey = '';
+          if (def.id !== 'history') {
+            this.ensureMixLoaded(def.id, false);
+          }
+          this.sync(this.latestItems, this.latestTheme, this.latestFont, this.latestOled);
+        });
+        li.appendChild(link);
+        anchorNode.after(li);
+        anchorNode = li;
+      }
 
       // Clicking any native SC tab closes our panel cleanly
       tabList.addEventListener(
         'click',
         (ev) => {
           const target = ev.target as HTMLElement | null;
-          if (!target || target.closest(`#${TAB_ID}`)) return;
+          if (!target || target.closest('.ouwave-lib-tab')) return;
           if (target.closest('a.g-tabs-link')) {
-            this.open = false;
+            this.activeTab = null;
             this.restoreHiddenContent();
-            this.setActiveClasses(tabList, false);
+            this.setActiveClasses(tabList, null);
           }
         },
         true,
       );
     }
 
-    this.setActiveClasses(tabList, this.open);
+    this.setActiveClasses(tabList, this.activeTab);
 
-    if (this.open) {
-      this.renderPanel(tabList, items, theme, fontFamily, oled);
+    if (this.activeTab) {
+      this.renderPanel(tabList, this.activeTab, items, theme, fontFamily, oled);
     } else {
       this.restoreHiddenContent();
     }
   }
 
-  private setActiveClasses(tabList: Element, active: boolean): void {
-    const ourTab = document.getElementById(TAB_ID);
-    const ourLink = ourTab?.querySelector('.ouwave-tab-link');
-    if (ourTab) ourTab.classList.toggle('active', active);
-    if (ourLink) ourLink.classList.toggle('active', active);
+  private setActiveClasses(tabList: Element, activeTab: LibraryTabId | null): void {
+    for (const def of TAB_DEFS) {
+      const li = document.getElementById(def.domId);
+      const link = li?.querySelector('.ouwave-tab-link');
+      const isAct = activeTab === def.id;
+      if (li) li.classList.toggle('active', isAct);
+      if (link) link.classList.toggle('active', isAct);
+    }
 
-    if (active) {
+    if (activeTab) {
       for (const a of tabList.querySelectorAll<HTMLElement>('a.g-tabs-link.active')) {
-        if (a !== ourLink) {
+        if (!a.classList.contains('ouwave-tab-link')) {
           a.dataset.owWasActive = '1';
           a.classList.remove('active');
         }
@@ -532,6 +596,7 @@ export class WaveHistoryTab {
 
   private renderPanel(
     tabList: Element,
+    tabId: LibraryTabId,
     items: SessionHistoryItem[],
     theme: SiteTheme,
     fontFamily: string,
@@ -578,7 +643,51 @@ export class WaveHistoryTab {
 
     if (!this.wrap) return;
     const oledFlag = oled && theme === 'dark' ? '1' : '';
-    const renderKey = `${theme}|${oledFlag}|${fontFamily}|${items.length}|${items[0]?.trackId ?? 0}|${items[0]?.playedAt ?? 0}|${items[items.length - 1]?.trackId ?? 0}`;
+    const isMix = tabId !== 'history';
+    const mixRec = isMix ? this.mixData[tabId] : null;
+    const mixBusy = isMix ? this.mixLoading.has(tabId) : false;
+    const mixTracks = mixRec?.tracks ?? [];
+    const displayRows: {
+      trackId: number;
+      title: string;
+      artist: string;
+      artworkUrl: string;
+      permalinkUrl: string;
+      artistUrl: string;
+      duration: number;
+      genre?: string;
+      playedAt?: number;
+      historyItem?: SessionHistoryItem;
+      mixIndex?: number;
+    }[] = isMix
+      ? mixTracks.map((t, idx) => ({
+          trackId: t.id,
+          title: t.title,
+          artist: t.user?.username ?? '',
+          artworkUrl: t.artwork_url || t.user?.avatar_url || '',
+          permalinkUrl: t.permalink_url,
+          artistUrl: t.user?.permalink_url ?? '',
+          duration: t.duration,
+          genre: t.genre,
+          mixIndex: idx,
+        }))
+      : items.map((it) => ({
+          trackId: it.trackId,
+          title: it.title,
+          artist: it.artist,
+          artworkUrl: it.artworkUrl,
+          permalinkUrl: it.permalinkUrl,
+          artistUrl: it.artistUrl,
+          duration: it.duration,
+          genre: it.genre,
+          playedAt: it.playedAt,
+          historyItem: it,
+        }));
+
+    const renderKey = isMix
+      ? `${tabId}|${theme}|${oledFlag}|${fontFamily}|${mixBusy ? 1 : 0}|${mixRec?.updatedAt ?? 0}|${mixTracks.length}|${mixTracks[0]?.id ?? 0}`
+      : `history|${theme}|${oledFlag}|${fontFamily}|${items.length}|${items[0]?.trackId ?? 0}|${items[0]?.playedAt ?? 0}|${items[items.length - 1]?.trackId ?? 0}`;
+
     if (this.lastRenderKey === renderKey && this.wrap.children.length > 0) {
       return;
     }
@@ -595,17 +704,43 @@ export class WaveHistoryTab {
     const titleBox = document.createElement('div');
     const h2 = document.createElement('h2');
     h2.className = 'wh-title';
-    h2.textContent = `История Моей волны (${items.length})`;
     const sub = document.createElement('div');
     sub.className = 'wh-sub';
-    sub.textContent = 'Локальная история прослушиваний ouWave (до 200 треков)';
+    if (isMix) {
+      const meta = SMART_MIX_META[tabId];
+      h2.textContent = `${meta.title} (${mixTracks.length})`;
+      sub.textContent = mixBusy ? 'Собираю подборку…' : meta.subtitle;
+    } else {
+      h2.textContent = `История Моей волны (${items.length})`;
+      sub.textContent = 'Локальная история прослушиваний ouWave (до 200 треков)';
+    }
     titleBox.appendChild(h2);
     titleBox.appendChild(sub);
     header.appendChild(titleBox);
 
-    if (items.length > 0) {
-      const actions = document.createElement('div');
-      actions.className = 'wh-actions';
+    const actions = document.createElement('div');
+    actions.className = 'wh-actions';
+    if (isMix) {
+      if (mixTracks.length > 0) {
+        const playAllBtn = document.createElement('button');
+        playAllBtn.type = 'button';
+        playAllBtn.className = 'wh-btn primary';
+        playAllBtn.textContent = 'Играть всё';
+        playAllBtn.addEventListener('click', () => {
+          this.handlers.onPlayMixTracks(mixTracks, 0);
+        });
+        actions.appendChild(playAllBtn);
+      }
+      const refreshBtn = document.createElement('button');
+      refreshBtn.type = 'button';
+      refreshBtn.className = 'wh-btn';
+      refreshBtn.textContent = mixBusy ? 'Обновляю…' : 'Обновить';
+      refreshBtn.disabled = mixBusy;
+      refreshBtn.addEventListener('click', () => {
+        this.ensureMixLoaded(tabId, true);
+      });
+      actions.appendChild(refreshBtn);
+    } else if (items.length > 0) {
       const clearBtn = document.createElement('button');
       clearBtn.type = 'button';
       clearBtn.className = 'wh-btn';
@@ -614,14 +749,20 @@ export class WaveHistoryTab {
         this.handlers.onClearHistory();
       });
       actions.appendChild(clearBtn);
+    }
+    if (actions.children.length > 0) {
       header.appendChild(actions);
     }
     this.wrap.appendChild(header);
 
-    if (items.length === 0) {
+    if (displayRows.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'wh-empty';
-      empty.textContent = 'Пока пусто — запустите «Мою волну» на главной странице.';
+      empty.textContent = isMix
+        ? mixBusy
+          ? 'Подбираю треки под твой вкус…'
+          : 'Пока не удалось собрать подборку — войди в аккаунт SC и нажми «Обновить».'
+        : 'Пока пусто — запустите «Мою волну» на главной странице.';
       this.wrap.appendChild(empty);
       return;
     }
@@ -678,7 +819,7 @@ export class WaveHistoryTab {
           )
         : null;
 
-    for (const item of items) {
+    for (const item of displayRows) {
       const row = document.createElement('div');
       row.className = 'wh-row';
 
@@ -688,7 +829,13 @@ export class WaveHistoryTab {
       playBtn.title = 'Воспроизвести в Моей волне';
       playBtn.innerHTML =
         '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="margin-left:1px"><path d="M8 5v14l11-7z"/></svg>';
-      playBtn.addEventListener('click', () => this.handlers.onPlayItem(item));
+      playBtn.addEventListener('click', () => {
+        if (isMix && typeof item.mixIndex === 'number') {
+          this.handlers.onPlayMixTracks(mixTracks, item.mixIndex);
+        } else if (item.historyItem) {
+          this.handlers.onPlayItem(item.historyItem);
+        }
+      });
 
       const artWrap = document.createElement('div');
       artWrap.className = 'wh-art-wrap';
@@ -763,10 +910,12 @@ export class WaveHistoryTab {
       }
       const dur = document.createElement('span');
       dur.textContent = fmtTime(item.duration);
-      const ago = document.createElement('span');
-      ago.textContent = fmtRelRu(item.playedAt);
       right.appendChild(dur);
-      right.appendChild(ago);
+      if (item.playedAt) {
+        const ago = document.createElement('span');
+        ago.textContent = fmtRelRu(item.playedAt);
+        right.appendChild(ago);
+      }
 
       row.appendChild(playBtn);
       row.appendChild(artWrap);

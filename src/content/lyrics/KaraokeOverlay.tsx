@@ -14,6 +14,7 @@ export interface KaraokeOverlayProps {
   currentTime: number;
   duration?: number;
   playing?: boolean;
+  liquidGlassIntensity?: number;
   onTogglePlay?: () => void;
   onPrev?: () => void;
   onNext?: () => void;
@@ -94,6 +95,7 @@ export function KaraokeOverlay(props: KaraokeOverlayProps) {
 
       <div
         class={`kr-panel ${fullscreen ? 'fullscreen' : ''}`}
+        data-lg={props.liquidGlassIntensity && props.liquidGlassIntensity > 0 ? '1' : undefined}
         style={{ '--kr-glow-color': `${props.accentColor}44` } as Record<string, string>}
       >
         <div class="kr-glow" />

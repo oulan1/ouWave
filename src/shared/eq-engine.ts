@@ -18,6 +18,7 @@ export class EqualizerAudioEngine {
 
   private connectedSources = new WeakSet<HTMLMediaElement>();
   private mediaNodes = new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode>();
+  private mediaGains = new WeakMap<HTMLMediaElement, GainNode>();
   private currentSettings: EqualizerSettings;
   private freqData: Uint8Array<ArrayBuffer>;
   private smoothBass = 0;
@@ -83,6 +84,29 @@ export class EqualizerAudioEngine {
     this.connectedSources.add(el);
     this.mediaNodes.set(el, source);
     return source;
+  }
+
+  /** Attaches a media element through its own per-deck GainNode for click-free equal-power crossfades. */
+  attachMediaElementWithGain(el: HTMLMediaElement, initialGain = 1): GainNode {
+    if (this.connectedSources.has(el)) {
+      const existingGain = this.mediaGains.get(el);
+      if (existingGain) {
+        existingGain.gain.setValueAtTime(Math.max(0, Math.min(1, initialGain)), this.context.currentTime);
+        return existingGain;
+      }
+      const fallback = this.context.createGain();
+      fallback.gain.value = Math.max(0, Math.min(1, initialGain));
+      return fallback;
+    }
+    const source = this.context.createMediaElementSource(el);
+    const gain = this.context.createGain();
+    gain.gain.setValueAtTime(Math.max(0, Math.min(1, initialGain)), this.context.currentTime);
+    source.connect(gain);
+    gain.connect(this.filters[0]);
+    this.connectedSources.add(el);
+    this.mediaNodes.set(el, source);
+    this.mediaGains.set(el, gain);
+    return gain;
   }
 
   isAttached(el: HTMLMediaElement): boolean {

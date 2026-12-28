@@ -87,6 +87,16 @@ export interface CachedArtworkRecord {
   cachedAt: number;
 }
 
+export type SmartMixId = 'daily' | 'forgotten' | 'discovery';
+
+export interface SmartMixRecord {
+  id: SmartMixId;
+  title: string;
+  subtitle: string;
+  tracks: ScTrack[];
+  updatedAt: number;
+}
+
 export interface WeightRecord {
   key: string;
   label: string;
@@ -175,6 +185,8 @@ export interface ExtensionSettings {
   tasteOnlyMode: boolean;
   snowEnabled: boolean;
   oledEnabled: boolean;
+  crossfadeSeconds: number;
+  liquidGlassIntensity: number;
   defaultPlaylistId: number | null;
   defaultPlaylistTitle: string;
   equalizer: EqualizerSettings;
@@ -188,6 +200,8 @@ export const STORAGE_KEYS = {
   tasteOnlyMode: 'ouwave_taste_only_mode',
   snowEnabled: 'ouwave_snow_enabled',
   oledEnabled: 'ouwave_oled_enabled',
+  crossfadeSeconds: 'ouwave_crossfade_seconds',
+  liquidGlassIntensity: 'ouwave_liquid_glass',
   defaultPlaylistId: 'ouwave_default_playlist_id',
   defaultPlaylistTitle: 'ouwave_default_playlist_title',
   equalizer: 'ouwave_eq_settings',

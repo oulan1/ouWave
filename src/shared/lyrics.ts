@@ -1,3 +1,5 @@
+import { getCachedLyrics, putCachedLyrics } from './db';
+
 export type LyricsSyncMode = 'word' | 'line' | 'plain';
 
 export interface LyricWord {
@@ -390,6 +392,17 @@ export async function fetchLrclibLyrics(
 
   const task = (async (): Promise<ParsedLyrics | null> => {
     try {
+      // 0. Check persistent IndexedDB LRU cache (300 tracks, 7-day TTL on misses)
+      try {
+        const persisted = await getCachedLyrics(key);
+        if (persisted.hit) {
+          storeCache(key, persisted.value);
+          return persisted.value;
+        }
+      } catch {
+        // Ignore IndexedDB errors in restricted/test contexts
+      }
+
       // 1. Exact lookup via /api/get when artist + title exist
       if (query.artist && query.title) {
         const params = new URLSearchParams({
@@ -405,6 +418,7 @@ export async function fetchLrclibLyrics(
           const parsed = parseLyricsContent(data.syncedLyrics, data.plainLyrics, data);
           if (parsed) {
             storeCache(key, parsed);
+            void putCachedLyrics(key, parsed).catch(() => {});
             return parsed;
           }
         }
@@ -421,6 +435,7 @@ export async function fetchLrclibLyrics(
             const parsed = parseLyricsContent(best.syncedLyrics, best.plainLyrics, best);
             if (parsed) {
               storeCache(key, parsed);
+              void putCachedLyrics(key, parsed).catch(() => {});
               return parsed;
             }
           }
@@ -440,6 +455,7 @@ export async function fetchLrclibLyrics(
               const parsed = parseLyricsContent(best.syncedLyrics, best.plainLyrics, best);
               if (parsed) {
                 storeCache(key, parsed);
+                void putCachedLyrics(key, parsed).catch(() => {});
                 return parsed;
               }
             }
@@ -448,6 +464,7 @@ export async function fetchLrclibLyrics(
       }
 
       storeCache(key, null);
+      void putCachedLyrics(key, null).catch(() => {});
       return null;
     } catch {
       return null;

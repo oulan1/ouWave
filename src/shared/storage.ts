@@ -41,6 +41,18 @@ export function sanitizeEqSettings(raw?: Partial<EqualizerSettings> | null): Equ
 
 const TASTE_ONLY_MIGRATION_KEY = 'ouwave_taste_only_default_v35';
 
+export function sanitizeCrossfadeSeconds(raw: unknown): number {
+  const n = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : 0;
+  if (n <= 0) return 0;
+  if (n < 2) return 2;
+  return Math.min(8, n);
+}
+
+export function sanitizeLiquidGlassIntensity(raw: unknown): number {
+  const n = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : 0;
+  return Math.max(0, Math.min(100, n));
+}
+
 export async function getStorageValues(): Promise<ExtensionSettings> {
   const raw = await chrome.storage.local.get([
     STORAGE_KEYS.localizerEnabled,
@@ -49,6 +61,8 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
     STORAGE_KEYS.tasteOnlyMode,
     STORAGE_KEYS.snowEnabled,
     STORAGE_KEYS.oledEnabled,
+    STORAGE_KEYS.crossfadeSeconds,
+    STORAGE_KEYS.liquidGlassIntensity,
     TASTE_ONLY_MIGRATION_KEY,
     STORAGE_KEYS.defaultPlaylistId,
     STORAGE_KEYS.defaultPlaylistTitle,
@@ -90,6 +104,8 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
     tasteOnlyMode,
     snowEnabled: Boolean(raw[STORAGE_KEYS.snowEnabled]),
     oledEnabled: Boolean(raw[STORAGE_KEYS.oledEnabled]),
+    crossfadeSeconds: sanitizeCrossfadeSeconds(raw[STORAGE_KEYS.crossfadeSeconds]),
+    liquidGlassIntensity: sanitizeLiquidGlassIntensity(raw[STORAGE_KEYS.liquidGlassIntensity]),
     defaultPlaylistId:
       typeof raw[STORAGE_KEYS.defaultPlaylistId] === 'number'
         ? raw[STORAGE_KEYS.defaultPlaylistId]
@@ -128,6 +144,18 @@ export async function setSnowEnabled(enabled: boolean): Promise<void> {
 
 export async function setOledEnabled(enabled: boolean): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEYS.oledEnabled]: enabled });
+}
+
+export async function setCrossfadeSeconds(seconds: number): Promise<number> {
+  const val = sanitizeCrossfadeSeconds(seconds);
+  await chrome.storage.local.set({ [STORAGE_KEYS.crossfadeSeconds]: val });
+  return val;
+}
+
+export async function setLiquidGlassIntensity(intensity: number): Promise<number> {
+  const val = sanitizeLiquidGlassIntensity(intensity);
+  await chrome.storage.local.set({ [STORAGE_KEYS.liquidGlassIntensity]: val });
+  return val;
 }
 
 export async function setDefaultPlaylist(id: number | null, title: string): Promise<void> {

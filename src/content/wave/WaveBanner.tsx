@@ -31,6 +31,7 @@ export interface WaveBannerProps {
   hasLyrics?: boolean;
   tasteOnlyMode?: boolean;
   oledEnabled?: boolean;
+  liquidGlassIntensity?: number;
   defaultPlaylistTitle?: string;
   addedToPlaylist?: boolean;
   getAudioBands: () => { bass: number; mid: number; treble: number; beat: number };
@@ -305,6 +306,7 @@ export function WaveBanner(props: WaveBannerProps) {
       class="ow-root"
       data-theme={props.theme}
       data-oled={props.oledEnabled && props.theme === 'dark' ? '1' : undefined}
+      data-lg={props.liquidGlassIntensity && props.liquidGlassIntensity > 0 ? '1' : undefined}
     >
       <section
         class={`ow-banner ${props.syncPulse ? 'sync-pulse' : ''} ${isExpanded ? '' : 'collapsed'}`}

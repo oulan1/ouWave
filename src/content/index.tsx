@@ -65,7 +65,15 @@ import {
   scoreSeekBack,
   scoreUnlike,
 } from '../shared/scoring';
-import { getStorageValues, setEqualizerSettings, setOledEnabled, setSnowEnabled } from '../shared/storage';
+import { loadOrBuildSmartMix } from '../shared/smart-mixes';
+import {
+  getStorageValues,
+  setCrossfadeSeconds,
+  setEqualizerSettings,
+  setLiquidGlassIntensity,
+  setOledEnabled,
+  setSnowEnabled,
+} from '../shared/storage';
 import { DEFAULT_EQ_SETTINGS } from '../shared/eq-presets';
 import {
   DEFAULT_WAVE_FILTERS,
@@ -83,6 +91,7 @@ import {
 import { fetchLrclibLyrics, findActiveLyricIndex, type ParsedLyrics } from '../shared/lyrics';
 import { SoundCloudAdBlocker } from './ad-blocker';
 import { DomOptimizer } from './dom-optimizer';
+import { LiquidGlassController } from './liquid-glass';
 import { OledModeController } from './oled-mode';
 import { SnowOverlay } from './snow-overlay';
 import { WaveHistoryTab } from './history/wave-history-tab';
@@ -145,6 +154,9 @@ class OuWaveContentApp {
   private tasteOnlyMode = true;
   private snowEnabled = false;
   private oledEnabled = false;
+  private crossfadeSeconds = 0;
+  private liquidGlassIntensity = 0;
+  private crossfadeInProgress = false;
   private sessionContext: SessionContext = createEmptySessionContext();
   private lastSkippedGenre = '';
   private consecutiveGenreSkips = 0;
@@ -157,6 +169,7 @@ class OuWaveContentApp {
   private filters: WaveFilters = { ...DEFAULT_WAVE_FILTERS };
 
   private domOptimizer = new DomOptimizer();
+  private liquidGlass = new LiquidGlassController();
   private oledController = new OledModeController();
   private snowOverlay = new SnowOverlay();
   private adBlocker = new SoundCloudAdBlocker();
@@ -258,6 +271,23 @@ class OuWaveContentApp {
           this.sessionHistoryList = [];
           this.historyCursor = -1;
           this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled);
+        })();
+      },
+      onLoadMix: (id, force) => loadOrBuildSmartMix(id, this.session, force),
+      onPlayMixTracks: (tracks, startIndex) => {
+        void (async () => {
+          const ordered = [...tracks.slice(startIndex), ...tracks.slice(0, startIndex)];
+          if (ordered.length === 0) return;
+          const first = ordered.shift()!;
+          this.queue = ordered;
+          this.historyCursor = -1;
+          const resolved = await resolveTrackStream(first, this.session);
+          if (resolved) {
+            await this.activateStream(resolved, true);
+            void this.preloadNextStream();
+          } else {
+            this.showStatus('Не удалось загрузить поток трека');
+          }
         })();
       },
     });
@@ -369,11 +399,14 @@ class OuWaveContentApp {
     this.tasteOnlyMode = stored.tasteOnlyMode;
     this.snowEnabled = stored.snowEnabled;
     this.oledEnabled = stored.oledEnabled;
+    this.crossfadeSeconds = stored.crossfadeSeconds;
+    this.liquidGlassIntensity = stored.liquidGlassIntensity;
     this.defaultPlaylistId = stored.defaultPlaylistId;
     this.defaultPlaylistTitle = stored.defaultPlaylistTitle;
     this.domOptimizer.setEnabled(stored.ramOptimizationEnabled);
     this.adBlocker.setEnabled(stored.adBlockEnabled);
     this.oledController.setState(this.oledEnabled, this.theme);
+    this.liquidGlass.setState(this.liquidGlassIntensity, this.theme, this.oledEnabled);
     this.snowOverlay.setTheme(this.theme);
     this.snowOverlay.setEnabled(this.snowEnabled);
     this.supporterBadges.start();
@@ -393,9 +426,11 @@ class OuWaveContentApp {
     observeSiteTheme((nextTheme) => {
       this.theme = nextTheme;
       this.oledController.setState(this.oledEnabled, this.theme);
+      this.liquidGlass.setState(this.liquidGlassIntensity, this.theme, this.oledEnabled);
       this.snowOverlay.setTheme(this.theme);
       this.renderWave();
       this.renderEq();
+      this.renderKaraoke();
       this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled);
     });
 
@@ -426,9 +461,22 @@ class OuWaveContentApp {
       if (changes[STORAGE_KEYS.oledEnabled]) {
         this.oledEnabled = Boolean(changes[STORAGE_KEYS.oledEnabled].newValue);
         this.oledController.setState(this.oledEnabled, this.theme);
+        this.liquidGlass.setState(this.liquidGlassIntensity, this.theme, this.oledEnabled);
         this.renderWave();
         this.renderEq();
         this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled);
+      }
+      if (changes[STORAGE_KEYS.crossfadeSeconds]) {
+        this.crossfadeSeconds = Number(changes[STORAGE_KEYS.crossfadeSeconds].newValue) || 0;
+        this.player?.setCrossfadeSeconds(this.crossfadeSeconds);
+        this.renderEq();
+      }
+      if (changes[STORAGE_KEYS.liquidGlassIntensity]) {
+        this.liquidGlassIntensity = Number(changes[STORAGE_KEYS.liquidGlassIntensity].newValue) || 0;
+        this.liquidGlass.setState(this.liquidGlassIntensity, this.theme, this.oledEnabled);
+        this.renderWave();
+        this.renderEq();
+        this.renderKaraoke();
       }
       if (changes[STORAGE_KEYS.defaultPlaylistId] || changes[STORAGE_KEYS.defaultPlaylistTitle]) {
         if (changes[STORAGE_KEYS.defaultPlaylistId]) {
@@ -524,10 +572,14 @@ class OuWaveContentApp {
         onNextAction: () => {
           void this.playNext(false);
         },
+        onRequestCrossfade: (remainingSec) => {
+          void this.handleAutoCrossfade(remainingSec);
+        },
       },
       this.eqSettings,
       readSoundCloudVolume(),
     );
+    this.player.setCrossfadeSeconds(this.crossfadeSeconds);
     return this.player;
   }
 
@@ -713,6 +765,7 @@ class OuWaveContentApp {
       this.lastSkippedGenre = '';
       this.consecutiveGenreSkips = 0;
       this.hotCache.clear();
+      this.historyTab.invalidateMixes();
       this.queue = [];
       this.recentPlayed = [];
       this.sessionHistoryList = [];
@@ -1096,7 +1149,37 @@ class OuWaveContentApp {
     await this.playNext(true);
   }
 
-  private async activateStream(stream: ResolvedTrackStream, pushToHistory: boolean): Promise<void> {
+  private async handleAutoCrossfade(remainingSeconds: number): Promise<void> {
+    if (this.crossfadeInProgress || this.crossfadeSeconds < 2) return;
+    this.crossfadeInProgress = true;
+    try {
+      await this.finalizeCurrentTrackScoring();
+      if (this.currentStream && this.historyCursor === -1) {
+        this.hotCache.putPrevious(this.currentStream);
+      }
+      if (this.queue.length < 3) {
+        await this.rebuildQueue();
+      }
+      let nextStream: ResolvedTrackStream | null = null;
+      while (this.queue.length > 0 && !nextStream) {
+        const candidate = this.queue.shift()!;
+        const preloaded = this.hotCache.consumePreloadedNext(candidate.id);
+        nextStream = preloaded ?? (await resolveTrackStream(candidate, this.session));
+      }
+      if (nextStream) {
+        await this.activateStream(nextStream, true, Math.min(this.crossfadeSeconds, remainingSeconds));
+        void this.preloadNextStream();
+      }
+    } finally {
+      this.crossfadeInProgress = false;
+    }
+  }
+
+  private async activateStream(
+    stream: ResolvedTrackStream,
+    pushToHistory: boolean,
+    fadeSeconds = 0,
+  ): Promise<void> {
     const player = this.ensurePlayer();
     // Mutual pause native SC player
     this.postToMain({ type: 'PAUSE_NATIVE' });
@@ -1153,7 +1236,11 @@ class OuWaveContentApp {
       }
     });
 
-    await player.loadStream(stream, true);
+    if (fadeSeconds > 0.1 && !player.audio.paused) {
+      await player.crossfadeToStream(stream, fadeSeconds);
+    } else {
+      await player.loadStream(stream, true);
+    }
   }
 
   private async handleTogglePlay(): Promise<void> {
@@ -1171,7 +1258,6 @@ class OuWaveContentApp {
       // Reward replay if restarted near the end (disabled in taste-only mode)
       const st = player.getListenedStats();
       if (
-        !this.tasteOnlyMode &&
         st.durationSeconds > 0 &&
         player.audio.currentTime < 2 &&
         st.maxTime > st.durationSeconds * 0.8
@@ -1232,7 +1318,9 @@ class OuWaveContentApp {
       return;
     }
 
-    await this.activateStream(nextStream, true);
+    // Manual Next gets a crisp 0.35s crossfade when crossfade mode is enabled
+    const manualFade = !fromEnd && this.crossfadeSeconds >= 2 ? 0.35 : 0;
+    await this.activateStream(nextStream, true, manualFade);
     void this.preloadNextStream();
   }
 
@@ -1909,6 +1997,7 @@ class OuWaveContentApp {
             : this.nativePlaying ||
               Boolean(document.querySelector('.playControls .playControl.playing'))
         }
+        liquidGlassIntensity={this.liquidGlassIntensity}
         onTogglePlay={() => {
           if (isWave) void this.handleTogglePlay();
           else document.querySelector<HTMLButtonElement>('.playControls .playControl')?.click();
@@ -2073,6 +2162,7 @@ class OuWaveContentApp {
         hasLyrics={Boolean(this.waveLyrics)}
         tasteOnlyMode={this.tasteOnlyMode}
         oledEnabled={this.oledEnabled}
+        liquidGlassIntensity={this.liquidGlassIntensity}
         defaultPlaylistTitle={this.defaultPlaylistTitle}
         addedToPlaylist={Boolean(this.currentTrack && this.addedPlaylistTrackId === this.currentTrack.id)}
         getAudioBands={() =>
@@ -2111,10 +2201,13 @@ class OuWaveContentApp {
         nativeStatus={this.nativeEqStatus}
         oledEnabled={this.oledEnabled}
         snowEnabled={this.snowEnabled}
+        crossfadeSeconds={this.crossfadeSeconds}
+        liquidGlassIntensity={this.liquidGlassIntensity}
         onChange={(next) => void this.handleEqChange(next)}
         onToggleOled={(enabled) => {
           this.oledEnabled = enabled;
           this.oledController.setState(enabled, this.theme);
+          this.liquidGlass.setState(this.liquidGlassIntensity, this.theme, this.oledEnabled);
           this.renderWave();
           this.renderEq();
           this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled);
@@ -2125,6 +2218,20 @@ class OuWaveContentApp {
           this.snowOverlay.setEnabled(enabled);
           this.renderEq();
           void setSnowEnabled(enabled);
+        }}
+        onChangeCrossfade={(seconds) => {
+          this.crossfadeSeconds = seconds;
+          this.player?.setCrossfadeSeconds(seconds);
+          this.renderEq();
+          void setCrossfadeSeconds(seconds);
+        }}
+        onChangeLiquidGlass={(intensity) => {
+          this.liquidGlassIntensity = intensity;
+          this.liquidGlass.setState(intensity, this.theme, this.oledEnabled);
+          this.renderWave();
+          this.renderEq();
+          this.renderKaraoke();
+          void setLiquidGlassIntensity(intensity);
         }}
       />,
       this.eqMountRoot,

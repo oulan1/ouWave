@@ -58,6 +58,14 @@
   );
 }
 
+.ow-root[data-lg='1'] .ow-banner {
+  background: var(--ow-lg-bg, rgba(18, 18, 22, 0.56));
+  backdrop-filter: var(--ow-lg-backdrop, blur(12px) saturate(1.25));
+  -webkit-backdrop-filter: var(--ow-lg-backdrop, blur(12px) saturate(1.25));
+  border-color: var(--ow-lg-border, rgba(255, 255, 255, 0.2));
+  box-shadow: var(--ow-lg-shadow, inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 12px 34px rgba(0, 0, 0, 0.35));
+}
+
 .ow-banner {
   position: relative;
   overflow: hidden;
