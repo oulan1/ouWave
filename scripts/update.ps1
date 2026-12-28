@@ -40,4 +40,27 @@ Remove-Item $tmpExtract -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Host ""
 Write-Host "OK! ouWave updated to $tag in $target" -ForegroundColor Green
-Write-Host "Open chrome://extensions and click Reload on ouWave." -ForegroundColor Yellow
+
+try {
+  $browserMap = @{
+    "chrome" = "chrome://extensions"
+    "brave"  = "brave://extensions"
+    "msedge" = "edge://extensions"
+    "opera"  = "opera://extensions"
+  }
+  $opened = $false
+  foreach ($name in @("chrome", "brave", "msedge", "opera")) {
+    $proc = Get-Process -Name $name -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($proc -and $proc.Path) {
+      Start-Process -FilePath $proc.Path -ArgumentList $browserMap[$name]
+      $opened = $true
+      break
+    }
+  }
+  if (-not $opened) {
+    Start-Process "chrome.exe" "chrome://extensions"
+  }
+  Write-Host "Opened extensions page. Click Reload on ouWave." -ForegroundColor Yellow
+} catch {
+  Write-Host "Open chrome://extensions and click Reload on ouWave." -ForegroundColor Yellow
+}

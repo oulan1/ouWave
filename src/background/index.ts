@@ -1,4 +1,4 @@
-import { checkForUpdates, performUpdate, updateBadge } from './updater';
+import { checkForUpdates, openExtensionsTab, performUpdate, updateBadge } from './updater';
 import { getUpdateCache } from '../shared/storage';
 import { isNewerVersion } from '../shared/semver';
 import type { RuntimeMessage } from '../shared/types';
@@ -64,6 +64,13 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse
   if (msg.type === 'PERFORM_UPDATE') {
     performUpdate()
       .then((res) => sendResponse(res))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (msg.type === 'OPEN_EXTENSIONS_TAB') {
+    openExtensionsTab()
+      .then(() => sendResponse({ ok: true }))
       .catch(() => sendResponse({ ok: false }));
     return true;
   }

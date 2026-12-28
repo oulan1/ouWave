@@ -94,6 +94,26 @@ export async function checkForUpdates(force = false): Promise<UpdateCache> {
   }
 }
 
+export async function openExtensionsTab(): Promise<void> {
+  try {
+    const existing = await chrome.tabs.query({ url: 'chrome://extensions/*' });
+    if (existing.length > 0 && existing[0].id) {
+      await chrome.tabs.update(existing[0].id, { active: true });
+      if (existing[0].windowId) {
+        await chrome.windows.update(existing[0].windowId, { focused: true });
+      }
+      return;
+    }
+  } catch {
+    // Fallback to creating a new tab below
+  }
+  try {
+    await chrome.tabs.create({ url: 'chrome://extensions', active: true });
+  } catch {
+    // Some Chromium forks restrict scheme in rare contexts
+  }
+}
+
 export async function performUpdate(): Promise<{ ok: boolean; usedFallback: boolean }> {
   const cache = await checkForUpdates(false);
   let usedFallback = false;
@@ -115,11 +135,7 @@ export async function performUpdate(): Promise<{ ok: boolean; usedFallback: bool
   }
 
   // Open browser extensions page so user can immediately reload unpacked folder
-  try {
-    await chrome.tabs.create({ url: 'chrome://extensions' });
-  } catch {
-    // Some Chromium forks restrict scheme in rare contexts
-  }
+  await openExtensionsTab();
 
   return { ok: true, usedFallback };
 }

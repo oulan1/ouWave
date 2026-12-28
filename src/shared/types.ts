@@ -233,6 +233,7 @@ export interface ScScoringState {
 export type RuntimeMessage =
   | { type: 'CHECK_UPDATE'; force?: boolean }
   | { type: 'PERFORM_UPDATE' }
+  | { type: 'OPEN_EXTENSIONS_TAB' }
   | { type: 'OPEN_SC_SETTINGS' }
   | { type: 'GET_SC_STATS' }
   | { type: 'TRIM_SC_NOW' }

@@ -27,7 +27,7 @@ function fmtDurationRu(sec: number): string {
 
 const REPO_URL = 'https://github.com/oulan1/ouWave';
 const WIN_UPDATE_CMD =
-  'irm https://raw.githubusercontent.com/oulan1/ouWave/main/scripts/update.ps1 | iex';
+  'powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/oulan1/ouWave/main/scripts/update.ps1 | iex"';
 
 function formatMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
@@ -200,22 +200,51 @@ export function App() {
     window.close();
   };
 
-  const handlePerformUpdate = () => {
+  const handlePerformUpdate = async () => {
     setShowTopGuide(true);
-    void handleCopyUpdateCmd();
+    await handleCopyUpdateCmd();
+    window.setTimeout(() => {
+      chrome.runtime.sendMessage({ type: 'OPEN_EXTENSIONS_TAB' }).catch(() => {});
+    }, 350);
+  };
+
+  const handleQuickUpdate = async () => {
+    await handleCopyUpdateCmd();
+    window.setTimeout(() => {
+      chrome.runtime.sendMessage({ type: 'OPEN_EXTENSIONS_TAB' }).catch(() => {});
+    }, 400);
   };
 
   const handleDownloadZip = () => {
     chrome.runtime.sendMessage({ type: 'PERFORM_UPDATE' }).catch(() => {});
   };
 
-  const handleCopyUpdateCmd = async () => {
+  const copyTextToClipboard = async (text: string): Promise<boolean> => {
     try {
-      await navigator.clipboard.writeText(WIN_UPDATE_CMD);
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        ta.remove();
+        return ok;
+      } catch {
+        return false;
+      }
+    }
+  };
+
+  const handleCopyUpdateCmd = async () => {
+    const ok = await copyTextToClipboard(WIN_UPDATE_CMD);
+    if (ok) {
       setCopiedCmd(true);
       window.setTimeout(() => setCopiedCmd(false), 2600);
-    } catch {
-      // Fallback: keep command selectable in the input box
     }
   };
 
@@ -247,11 +276,11 @@ export function App() {
 
   const showUpdateButton = Boolean(updateCache?.hasUpdate && updateCache.latestVersion);
 
-  // Minimal view when SoundCloud is not open: ONLY logo + "Открыть SoundCloud" button!
+  // Minimal view when SoundCloud is not open: logo + "Открыть SoundCloud" + "Обновить"
   if (scOpen === false) {
     return (
-      <div class="pp-root" style="min-height:auto;padding:22px 18px;gap:16px;">
-        <header class="pp-header" style="justify-content:center;">
+      <div class="pp-root" style="min-height:auto;padding:22px 18px;gap:12px;">
+        <header class="pp-header" style="justify-content:center;margin-bottom:4px;">
           <div class="pp-brand">
             <img class="pp-logo" src="icons/icon-48.png" alt="ouWave" />
             <div>
@@ -266,6 +295,23 @@ export function App() {
           </svg>
           <span>Открыть SoundCloud</span>
         </button>
+        <button
+          type="button"
+          class="pp-update-btn"
+          onClick={() => void handleQuickUpdate()}
+          title="Скопировать команду обновления для cmd и открыть chrome://extensions"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+            <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+          </svg>
+          <span>
+            {copiedCmd
+              ? 'Скопировано! Вставьте в cmd'
+              : showUpdateButton
+                ? `Обновить до v${updateCache!.latestVersion}`
+                : 'Обновить'}
+          </span>
+        </button>
       </div>
     );
   }
@@ -274,11 +320,15 @@ export function App() {
     <div class="pp-root">
       {/* Accent Update Button at very top (only shown when newer release exists) */}
       {showUpdateButton && (
-        <button type="button" class="pp-update-btn" onClick={handlePerformUpdate}>
+        <button type="button" class="pp-update-btn" onClick={() => void handlePerformUpdate()}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
             <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
           </svg>
-          <span>Обновить до v{updateCache!.latestVersion}</span>
+          <span>
+            {copiedCmd
+              ? 'Скопировано! Вставьте в cmd'
+              : `Обновить до v${updateCache!.latestVersion}`}
+          </span>
         </button>
       )}
 
@@ -309,7 +359,7 @@ export function App() {
           </div>
           <ol class="pp-steps">
             <li>Нажмите <b>«Копировать»</b> выше</li>
-            <li>Откройте терминал (<b>Win+X → Терминал</b>), вставьте и Enter</li>
+            <li>Откройте консоль (<b>Win+R → cmd</b>), вставьте и Enter</li>
             <li>В <code>chrome://extensions</code> нажмите <b>↻</b> на <b>ouWave</b></li>
           </ol>
           <button type="button" class="pp-small-btn" onClick={handleDownloadZip}>
@@ -686,7 +736,7 @@ export function App() {
             </div>
             <ol class="pp-steps">
               <li>Нажмите <b>«Копировать»</b> выше</li>
-              <li>Откройте терминал (<b>Win+X → Терминал</b>), вставьте и Enter</li>
+              <li>Откройте консоль (<b>Win+R → cmd</b>), вставьте и Enter</li>
               <li>В <code>chrome://extensions</code> нажмите <b>↻</b> на <b>ouWave</b></li>
             </ol>
             <button type="button" class="pp-small-btn" onClick={handleDownloadZip}>
