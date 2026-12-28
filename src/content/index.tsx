@@ -64,6 +64,7 @@ import eqCss from './eq/eq.css';
 import { SoundCloudLocalizer } from './i18n/localizer';
 import { observeSiteTheme, type SiteTheme } from './theme';
 import { WaveAudioPlayer } from './wave/audio-engine';
+import { BottomPlayerSync } from './wave/bottom-player-sync';
 import { DEFAULT_SC_PALETTE, extractArtworkPalette, type WavePalette } from './wave/palette';
 import { WaveBanner } from './wave/WaveBanner';
 import waveCss from './wave/wave.css';
@@ -131,6 +132,10 @@ class OuWaveContentApp {
   private buffered = 0;
   private statusMessage: string | null = null;
   private statusTimer: number | null = null;
+  private syncPulse = false;
+  private syncPulseTimer: number | null = null;
+  private waveOwnsBottomBar = false;
+  private bottomSync: BottomPlayerSync;
   private rewardedSeekOrReplay = false;
   private historyCursor = -1; // -1 = live queue, 0 = most recent history item, etc.
   private sessionHistoryList: SessionHistoryItem[] = [];
@@ -146,6 +151,33 @@ class OuWaveContentApp {
     this.hotCache = new HotHistoryCache(async (trackId) => {
       return resolveTrackById(trackId, this.session);
     }, 3);
+    this.bottomSync = new BottomPlayerSync({
+      onTogglePlay: () => void this.handleTogglePlay(),
+      onPrev: () => void this.playPrevious(),
+      onNext: () => void this.playNext(false),
+      onSeek: (sec) => this.player?.seekTo(sec),
+      onToggleLike: () => void this.handleToggleLike(),
+      onVolume: (v) => {
+        this.ensurePlayer().setVolume(v);
+        this.renderWave();
+      },
+      onToggleMute: () => {
+        const p = this.ensurePlayer();
+        p.setMuted(!p.isMuted());
+        this.renderWave();
+      },
+      onInteraction: (label) => this.triggerBottomSyncFeedback(label),
+    });
+  }
+
+  private triggerBottomSyncFeedback(label: string): void {
+    this.syncPulse = true;
+    this.showStatus(label, 1800);
+    if (this.syncPulseTimer !== null) clearTimeout(this.syncPulseTimer);
+    this.syncPulseTimer = window.setTimeout(() => {
+      this.syncPulse = false;
+      this.renderWave();
+    }, 900);
   }
 
   private postToMain(payload: Record<string, unknown>): void {
@@ -301,7 +333,9 @@ class OuWaveContentApp {
         this.renderEq();
         break;
       case 'NATIVE_PLAYING':
-        // Mutual pause: SC native player started -> softly pause My Wave
+        // Mutual pause: SC native player started -> softly pause My Wave and release bottom player
+        this.waveOwnsBottomBar = false;
+        this.bottomSync.release();
         if (this.playing) {
           this.player?.pause();
         }
@@ -602,6 +636,7 @@ class OuWaveContentApp {
 
     this.currentTrack = stream.track;
     this.currentStream = stream;
+    this.waveOwnsBottomBar = true;
     this.rewardedSeekOrReplay = false;
     this.loading = true;
 
@@ -635,6 +670,7 @@ class OuWaveContentApp {
       player.pause();
     } else {
       // Mutual pause native SC player when resuming My Wave
+      this.waveOwnsBottomBar = true;
       this.postToMain({ type: 'PAUSE_NATIVE' });
       // Reward replay if restarted near the end
       const st = player.getListenedStats();
@@ -921,7 +957,23 @@ class OuWaveContentApp {
     }
   }
 
+  private syncBottomBar(): void {
+    this.bottomSync.sync(
+      {
+        track: this.currentTrack,
+        playing: this.playing,
+        liked: this.currentLiked,
+        currentTime: this.currentTime,
+        duration: this.duration,
+        volume: this.player?.getVolume() ?? 0.85,
+        muted: this.player?.isMuted() ?? false,
+      },
+      this.waveOwnsBottomBar && Boolean(this.currentTrack),
+    );
+  }
+
   private renderWave(): void {
+    this.syncBottomBar();
     if (!this.waveMountRoot || !this.waveHost?.isConnected) return;
     render(
       <WaveBanner
@@ -939,7 +991,10 @@ class OuWaveContentApp {
         filters={this.filters}
         palette={this.currentPalette}
         statusMessage={this.statusMessage}
-        getEnergy={() => this.player?.getEnergyLevel() ?? 0}
+        syncPulse={this.syncPulse}
+        getAudioBands={() =>
+          this.player?.getAudioBands() ?? { bass: 0, mid: 0, treble: 0, beat: 0 }
+        }
         onTogglePlay={() => void this.handleTogglePlay()}
         onPrev={() => void this.playPrevious()}
         onNext={() => void this.playNext(false)}

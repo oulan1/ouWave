@@ -192,6 +192,13 @@ export class WaveAudioPlayer {
     }
   }
 
+  getAudioBands(): { bass: number; mid: number; treble: number; beat: number } {
+    if (!this.eqEngine || !this.audioReactive || this.audio.paused) {
+      return { bass: 0, mid: 0, treble: 0, beat: 0 };
+    }
+    return this.eqEngine.getAudioBands();
+  }
+
   getEnergyLevel(): number {
     if (!this.eqEngine || !this.audioReactive || this.audio.paused) return 0;
     return this.eqEngine.getEnergyLevel();

@@ -19,6 +19,12 @@ export class EqualizerAudioEngine {
   private connectedSources = new WeakSet<HTMLMediaElement>();
   private mediaNodes = new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode>();
   private currentSettings: EqualizerSettings;
+  private freqData: Uint8Array<ArrayBuffer>;
+  private smoothBass = 0;
+  private smoothMid = 0;
+  private smoothTreble = 0;
+  private bassAvg = 0.08;
+  private beatLevel = 0;
 
   constructor(initialSettings: EqualizerSettings, existingContext?: AudioContext) {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -52,8 +58,9 @@ export class EqualizerAudioEngine {
     this.limiter.release.value = 0.15;
 
     this.analyser = this.context.createAnalyser();
-    this.analyser.fftSize = 128;
-    this.analyser.smoothingTimeConstant = 0.78;
+    this.analyser.fftSize = 256;
+    this.analyser.smoothingTimeConstant = 0.86;
+    this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
 
     // Wire chain
     for (let i = 0; i < this.filters.length - 1; i += 1) {
@@ -120,15 +127,49 @@ export class EqualizerAudioEngine {
     return this.currentSettings;
   }
 
-  getEnergyLevel(): number {
-    const data = new Uint8Array(this.analyser.frequencyBinCount);
-    this.analyser.getByteFrequencyData(data);
-    let sum = 0;
-    const bins = Math.min(20, data.length);
-    for (let i = 0; i < bins; i += 1) {
-      sum += data[i];
+  getAudioBands(): { bass: number; mid: number; treble: number; beat: number } {
+    this.analyser.getByteFrequencyData(this.freqData);
+    const len = this.freqData.length;
+    if (len === 0) return { bass: 0, mid: 0, treble: 0, beat: 0 };
+
+    const avg = (start: number, end: number): number => {
+      const s = Math.max(0, start);
+      const e = Math.min(len, end);
+      if (e <= s) return 0;
+      let sum = 0;
+      for (let i = s; i < e; i += 1) sum += this.freqData[i];
+      return sum / ((e - s) * 255);
+    };
+
+    const rawBass = avg(1, 6);
+    const rawMid = avg(6, 22);
+    const rawTreble = avg(22, 48);
+
+    // Smooth low/mid/high energy so the wave breathes calmly in rhythm
+    this.smoothBass += (rawBass - this.smoothBass) * 0.16;
+    this.smoothMid += (rawMid - this.smoothMid) * 0.12;
+    this.smoothTreble += (rawTreble - this.smoothTreble) * 0.1;
+
+    // Adaptive rolling-average kick/beat detector with silky decay
+    this.bassAvg += (rawBass - this.bassAvg) * 0.035;
+    if (rawBass > this.bassAvg * 1.16 && rawBass > 0.16) {
+      const intensity = Math.min(1, (rawBass - this.bassAvg) * 2.8);
+      if (intensity > this.beatLevel) this.beatLevel = intensity;
+    } else {
+      this.beatLevel *= 0.91;
     }
-    return bins > 0 ? sum / (bins * 255) : 0;
+
+    return {
+      bass: this.smoothBass,
+      mid: this.smoothMid,
+      treble: this.smoothTreble,
+      beat: this.beatLevel,
+    };
+  }
+
+  getEnergyLevel(): number {
+    const b = this.getAudioBands();
+    return Math.min(1, b.bass * 0.65 + b.mid * 0.35);
   }
 
   async destroy(): Promise<void> {

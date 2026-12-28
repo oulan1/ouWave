@@ -26,7 +26,8 @@ export interface WaveBannerProps {
   filters: WaveFilters;
   palette: WavePalette;
   statusMessage: string | null;
-  getEnergy: () => number;
+  syncPulse?: boolean;
+  getAudioBands: () => { bass: number; mid: number; treble: number; beat: number };
   onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -87,45 +88,105 @@ export function WaveBanner(props: WaveBannerProps) {
       const h = canvas.height;
       if (w === 0 || h === 0) return;
 
-      const energy = props.playing ? props.getEnergy() : 0;
-      const boost = 1 + energy * 1.45;
-      phaseRef.current += props.playing ? 0.028 + energy * 0.03 : 0;
+      const bands = props.playing ? props.getAudioBands() : { bass: 0, mid: 0, treble: 0, beat: 0 };
+      const hasAudio = bands.bass > 0.002 || bands.mid > 0.002;
+
+      // Calm, silky flow — speeds up only very subtly with bass energy
+      const speedStep = props.playing
+        ? 0.009 + (hasAudio ? bands.bass * 0.009 : 0.002)
+        : 0;
+      phaseRef.current += speedStep;
       const t = phaseRef.current;
+
+      // Beat breathing factor (smooth kick lift without jitter)
+      const kick = hasAudio ? bands.beat * 0.55 + bands.bass * 0.45 : Math.sin(t * 0.9) * 0.08 + 0.08;
+      const breath = 1 + kick * 0.55;
 
       ctx.clearRect(0, 0, w, h);
 
-      // Base soft horizontal gradient matching track artwork + SC orange
+      // Soft ambient backdrop gradient blending cover colors + warm SC orange
       const bgGrad = ctx.createLinearGradient(0, 0, w, h);
-      bgGrad.addColorStop(0, props.palette.primary + '55');
-      bgGrad.addColorStop(0.5, props.palette.secondary + '44');
-      bgGrad.addColorStop(1, '#ff5500' + '55');
+      bgGrad.addColorStop(0, props.palette.primary + '38');
+      bgGrad.addColorStop(0.55, props.palette.secondary + '26');
+      bgGrad.addColorStop(1, '#ff5500' + '36');
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, w, h);
 
-      // Three layered fluid sine waves
+      // Beat-synced radial glow orbs that breathe gently with kick drum
+      const orbRadius = Math.max(w, h) * (0.28 + kick * 0.14);
+      const orb1 = ctx.createRadialGradient(w * 0.22, h * 0.52, 0, w * 0.22, h * 0.52, orbRadius);
+      orb1.addColorStop(0, props.palette.primary + (hasAudio ? '55' : '38'));
+      orb1.addColorStop(1, props.palette.primary + '00');
+      ctx.fillStyle = orb1;
+      ctx.fillRect(0, 0, w, h);
+
+      const orb2 = ctx.createRadialGradient(w * 0.78, h * 0.46, 0, w * 0.78, h * 0.46, orbRadius * 0.92);
+      orb2.addColorStop(0, '#ff5500' + (hasAudio ? '4a' : '2f'));
+      orb2.addColorStop(1, '#ff550000');
+      ctx.fillStyle = orb2;
+      ctx.fillRect(0, 0, w, h);
+
+      // Calm layered silk ribbons reacting softly to bass/mid/treble
       const layers = [
-        { amp: h * 0.19 * boost, freq: 0.0085, speed: 1.0, alpha: 0.34, color: props.palette.primary, yBase: h * 0.62 },
-        { amp: h * 0.15 * boost, freq: 0.012, speed: -0.75, alpha: 0.28, color: '#ff5500', yBase: h * 0.7 },
-        { amp: h * 0.12 * boost, freq: 0.016, speed: 1.35, alpha: 0.22, color: props.palette.secondary, yBase: h * 0.78 },
+        {
+          amp: h * (0.11 + bands.bass * 0.085) * (hasAudio ? breath : 1),
+          freq: 0.0052,
+          speed: 0.85,
+          alpha: 0.24 + kick * 0.08,
+          color: props.palette.primary,
+          yBase: h * (0.64 - kick * 0.045),
+        },
+        {
+          amp: h * (0.085 + bands.mid * 0.065) * (hasAudio ? 1 + bands.mid * 0.35 : 1),
+          freq: 0.0074,
+          speed: -0.62,
+          alpha: 0.19 + kick * 0.07,
+          color: '#ff5500',
+          yBase: h * (0.72 - kick * 0.03),
+        },
+        {
+          amp: h * (0.06 + bands.treble * 0.05),
+          freq: 0.0096,
+          speed: 1.05,
+          alpha: 0.15,
+          color: props.palette.secondary,
+          yBase: h * 0.8,
+        },
       ];
 
       for (const layer of layers) {
         ctx.beginPath();
         ctx.moveTo(0, h);
-        const step = Math.max(6, Math.floor(w / 90));
+        const step = Math.max(8, Math.floor(w / 72));
         for (let x = 0; x <= w; x += step) {
           const y =
             layer.yBase +
             Math.sin(x * layer.freq + t * layer.speed) * layer.amp +
-            Math.cos(x * layer.freq * 0.55 - t * layer.speed * 0.8) * (layer.amp * 0.45);
+            Math.sin(x * layer.freq * 0.42 - t * layer.speed * 0.65) * (layer.amp * 0.38);
           ctx.lineTo(x, y);
         }
         ctx.lineTo(w, h);
         ctx.closePath();
         ctx.fillStyle = layer.color;
-        ctx.globalAlpha = layer.alpha;
+        ctx.globalAlpha = Math.min(0.45, layer.alpha);
         ctx.fill();
       }
+
+      // Subtle glowing crest line along the middle silk wave on kicks
+      ctx.beginPath();
+      const crestStep = Math.max(8, Math.floor(w / 72));
+      const crestAmp = h * (0.085 + bands.bass * 0.07);
+      for (let x = 0; x <= w; x += crestStep) {
+        const y =
+          h * (0.68 - kick * 0.04) +
+          Math.sin(x * 0.0062 + t * 0.72) * crestAmp;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = '#ff8a4c';
+      ctx.lineWidth = 1.2 + kick * 1.1;
+      ctx.globalAlpha = 0.22 + kick * 0.28;
+      ctx.stroke();
       ctx.globalAlpha = 1;
     };
 
@@ -197,7 +258,7 @@ export function WaveBanner(props: WaveBannerProps) {
 
   return (
     <div class="ow-root" data-theme={props.theme}>
-      <section class="ow-banner" aria-label="Моя волна">
+      <section class={`ow-banner ${props.syncPulse ? 'sync-pulse' : ''}`} aria-label="Моя волна">
         <canvas ref={canvasRef} class="ow-canvas" />
         <div class="ow-scrim" />
 
