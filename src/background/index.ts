@@ -1,4 +1,5 @@
 import { checkForUpdates, openExtensionsTab, performUpdate, updateBadge } from './updater';
+import { fetchExternalArtworkDirect } from '../shared/artwork-fallback';
 import { getUpdateCache } from '../shared/storage';
 import { isNewerVersion } from '../shared/semver';
 import type { RuntimeMessage } from '../shared/types';
@@ -72,6 +73,13 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse
     openExtensionsTab()
       .then(() => sendResponse({ ok: true }))
       .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (msg.type === 'FIND_EXTERNAL_ARTWORK') {
+    fetchExternalArtworkDirect(msg.title, msg.artist)
+      .then((url) => sendResponse({ url }))
+      .catch(() => sendResponse({ url: null }));
     return true;
   }
 

@@ -248,6 +248,7 @@ export type RuntimeMessage =
   | { type: 'UNBAN_TRACK'; trackId: number }
   | { type: 'RESET_WAVE' }
   | { type: 'NAVIGATE_SC'; path: string }
+  | { type: 'FIND_EXTERNAL_ARTWORK'; title: string; artist?: string }
   | { type: 'GET_POPUP_STATE' };
 
 export interface WaveDashboardData {

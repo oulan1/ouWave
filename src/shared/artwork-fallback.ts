@@ -130,10 +130,14 @@ export function getCachedExternalArtwork(title: string, artist?: string): string
 }
 
 /**
- * Fallback cover lookup via public Apple Music (iTunes Search API) -> Deezer Search API.
- * Only called when SoundCloud's own artwork fails or is missing; cached in memory per session.
+ * Direct Apple Music (iTunes Search API) -> Deezer Search API lookup.
+ * Intended for the MV3 background service worker (bypasses page CORS via host_permissions)
+ * and unit tests.
  */
-export async function findExternalArtwork(title: string, artist?: string): Promise<string | null> {
+export async function fetchExternalArtworkDirect(
+  title: string,
+  artist?: string,
+): Promise<string | null> {
   const parsed = cleanArtworkQuery(title, artist);
   if (!parsed.query) return null;
 
@@ -152,6 +156,50 @@ export async function findExternalArtwork(title: string, artist?: string): Promi
     const fromDeezer = await fetchFromDeezer(parsed.title, parsed.artist, parsed.query);
     artworkCache.set(key, fromDeezer);
     return fromDeezer;
+  })().finally(() => {
+    inflightRequests.delete(key);
+  });
+
+  inflightRequests.set(key, task);
+  return task;
+}
+
+/**
+ * Fallback cover lookup via public Apple Music (iTunes Search API) -> Deezer Search API.
+ * In extension content scripts, proxies through background.js so api.deezer.com never hits CORS.
+ */
+export async function findExternalArtwork(title: string, artist?: string): Promise<string | null> {
+  const parsed = cleanArtworkQuery(title, artist);
+  if (!parsed.query) return null;
+
+  const key = parsed.query.toLowerCase();
+  if (artworkCache.has(key)) return artworkCache.get(key) ?? null;
+
+  const existing = inflightRequests.get(key);
+  if (existing) return existing;
+
+  const useBackgroundProxy =
+    typeof chrome !== 'undefined' &&
+    typeof chrome.runtime?.sendMessage === 'function';
+
+  if (!useBackgroundProxy) {
+    return fetchExternalArtworkDirect(title, artist);
+  }
+
+  const task = (async () => {
+    try {
+      const res = (await chrome.runtime.sendMessage({
+        type: 'FIND_EXTERNAL_ARTWORK',
+        title,
+        artist,
+      })) as { url?: string | null } | null;
+      const url = typeof res?.url === 'string' && res.url ? res.url : null;
+      artworkCache.set(key, url);
+      return url;
+    } catch {
+      artworkCache.set(key, null);
+      return null;
+    }
   })().finally(() => {
     inflightRequests.delete(key);
   });

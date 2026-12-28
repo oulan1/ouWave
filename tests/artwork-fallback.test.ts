@@ -73,4 +73,25 @@ describe('external artwork fallback (Apple Music / Deezer)', () => {
     expect(url).toBe('https://e-cdns-images.dzcdn.net/images/cover/xyz/250x250.jpg');
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it('proxies lookup through chrome.runtime.sendMessage when running inside extension runtime', async () => {
+    const sendMessage = vi.fn().mockResolvedValue({
+      url: 'https://e-cdns-images.dzcdn.net/images/cover/proxy/250x250.jpg',
+    });
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    vi.stubGlobal('chrome', { runtime: { sendMessage } });
+
+    try {
+      const url = await findExternalArtwork('пока пока LIVE SESSION', 'CUPSIZE');
+      expect(url).toBe('https://e-cdns-images.dzcdn.net/images/cover/proxy/250x250.jpg');
+      expect(sendMessage).toHaveBeenCalledWith({
+        type: 'FIND_EXTERNAL_ARTWORK',
+        title: 'пока пока LIVE SESSION',
+        artist: 'CUPSIZE',
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
