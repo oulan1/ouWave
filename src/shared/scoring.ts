@@ -16,8 +16,8 @@ export interface ScoreDelta {
 }
 
 export function scoreColdStart(): ScoreDelta {
-  // Subtle initial nudge (8-10x smaller than old +2) so live listening drives recommendations
-  return { artistDelta: 0.25, genreTagDelta: 0.2, cooldownMs: 0 };
+  // Balanced cold-start weights: enough to avoid random noise while letting live votes lead
+  return { artistDelta: 0.7, genreTagDelta: 0.55, cooldownMs: 0 };
 }
 
 export function scoreLike(): ScoreDelta {

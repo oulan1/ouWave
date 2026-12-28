@@ -120,20 +120,39 @@ export class BottomPlayerSync {
       handle.style.left = `${pct}%`;
     }
 
-    // Artwork
+    // Artwork: update EVERY nested layer (img, .sc-artwork, .image__full, spans) so old cover never peeks through
     const art = upgradeArtworkUrl(
       state.track.artwork_url || state.track.user?.avatar_url,
-      't120x120',
+      't200x200',
     );
-    const artworkEl = root.querySelector<HTMLElement>(
-      '.playbackSoundBadge__avatar .sc-artwork, .playbackSoundBadge__avatar span',
-    );
-    if (artworkEl && art) {
-      const targetBg = `url("${art}")`;
-      if (artworkEl.style.backgroundImage !== targetBg) {
-        artworkEl.style.backgroundImage = targetBg;
-        artworkEl.style.backgroundSize = 'cover';
-        artworkEl.style.backgroundPosition = 'center';
+    const avatarAnchor = root.querySelector<HTMLAnchorElement>('.playbackSoundBadge__avatar');
+    if (avatarAnchor) {
+      if (avatarAnchor.getAttribute('href') !== state.track.permalink_url) {
+        avatarAnchor.setAttribute('href', state.track.permalink_url);
+      }
+      if (art) {
+        const imgs = avatarAnchor.querySelectorAll<HTMLImageElement>('img');
+        imgs.forEach((img) => {
+          img.removeAttribute('srcset');
+          if (img.src !== art) img.src = art;
+          img.style.opacity = '1';
+        });
+
+        const artLayers = avatarAnchor.querySelectorAll<HTMLElement>(
+          '.sc-artwork, .image__full, [style*="background-image"], span',
+        );
+        const targetBg = `url("${art}")`;
+        artLayers.forEach((el) => {
+          // Only paint visual box layers (skip screen-reader text spans)
+          if (el.classList.contains('sc-visuallyhidden')) return;
+          if (el.style.backgroundImage !== targetBg) {
+            el.setAttribute('data-ouwave-art', '1');
+            el.style.setProperty('background-image', targetBg, 'important');
+            el.style.setProperty('background-size', 'cover', 'important');
+            el.style.setProperty('background-position', 'center', 'important');
+            el.style.setProperty('opacity', '1', 'important');
+          }
+        });
       }
     }
 
@@ -180,11 +199,33 @@ export class BottomPlayerSync {
 
   release(): void {
     this.active = false;
-    this.attachedRoot?.removeAttribute('data-ouwave-synced');
+    if (!this.attachedRoot) return;
+    this.attachedRoot.removeAttribute('data-ouwave-synced');
+    this.attachedRoot.querySelectorAll<HTMLElement>('[data-ouwave-art="1"]').forEach((el) => {
+      el.removeAttribute('data-ouwave-art');
+      el.style.removeProperty('background-image');
+      el.style.removeProperty('background-size');
+      el.style.removeProperty('background-position');
+      el.style.removeProperty('opacity');
+    });
   }
 
   destroy(): void {
     this.unbind();
+  }
+
+  private navigateSpa(url: string): void {
+    try {
+      const parsed = new URL(url, location.origin);
+      if (parsed.origin !== location.origin) {
+        location.href = url;
+        return;
+      }
+      history.pushState({}, '', parsed.pathname + parsed.search + parsed.hash);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    } catch {
+      location.href = url;
+    }
   }
 
   private seekFromEvent(ev: PointerEvent | MouseEvent, wrapper: HTMLElement): void {
@@ -248,6 +289,33 @@ export class BottomPlayerSync {
       return;
     }
 
+    // Title & Artist clicks: override SC's React/Backbone SPA handler so it opens OUR track/artist!
+    if (
+      target.closest('.playbackSoundBadge__avatar') ||
+      target.closest('.playbackSoundBadge__titleLink') ||
+      target.closest('.playbackSoundBadge__title')
+    ) {
+      const url = this.state?.track?.permalink_url;
+      if (url) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.navigateSpa(url);
+        this.handlers.onInteraction('Открыт трек из нижнего плеера');
+        return;
+      }
+    }
+
+    if (target.closest('.playbackSoundBadge__lightLink')) {
+      const url = this.state?.track?.user?.permalink_url;
+      if (url) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.navigateSpa(url);
+        this.handlers.onInteraction('Открыт артист из нижнего плеера');
+        return;
+      }
+    }
+
     const timeline = target.closest<HTMLElement>('.playbackTimeline__progressWrapper');
     if (timeline) {
       ev.preventDefault();
@@ -261,6 +329,33 @@ export class BottomPlayerSync {
     if (!this.active) return;
     const target = ev.target as HTMLElement | null;
     if (!target) return;
+
+    // Title & Artist clicks: override SC's React/Backbone SPA handler so it opens OUR track/artist!
+    if (
+      target.closest('.playbackSoundBadge__avatar') ||
+      target.closest('.playbackSoundBadge__titleLink') ||
+      target.closest('.playbackSoundBadge__title')
+    ) {
+      const url = this.state?.track?.permalink_url;
+      if (url) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.navigateSpa(url);
+        this.handlers.onInteraction('Открыт трек из нижнего плеера');
+        return;
+      }
+    }
+
+    if (target.closest('.playbackSoundBadge__lightLink')) {
+      const url = this.state?.track?.user?.permalink_url;
+      if (url) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.navigateSpa(url);
+        this.handlers.onInteraction('Открыт артист из нижнего плеера');
+        return;
+      }
+    }
 
     const timeline = target.closest<HTMLElement>('.playbackTimeline__progressWrapper');
     if (timeline) {

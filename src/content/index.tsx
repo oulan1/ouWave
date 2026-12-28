@@ -13,6 +13,7 @@ import {
   recordArtistDislike,
   resetAllWaveData,
   runV101WeightCleanup,
+  runV103ColdStartBoost,
   saveWaveFilters,
   setSetting,
   unbanTrack,
@@ -61,7 +62,6 @@ import {
 import { DomOptimizer } from './dom-optimizer';
 import { SettingsEqualizer } from './eq/SettingsEqualizer';
 import eqCss from './eq/eq.css';
-import { SoundCloudLocalizer } from './i18n/localizer';
 import { observeSiteTheme, type SiteTheme } from './theme';
 import { WaveAudioPlayer } from './wave/audio-engine';
 import { BottomPlayerSync } from './wave/bottom-player-sync';
@@ -109,7 +109,6 @@ class OuWaveContentApp {
   private session: SessionInfo = { clientId: null, oauthToken: null, currentUser: null };
   private filters: WaveFilters = { ...DEFAULT_WAVE_FILTERS };
 
-  private localizer = new SoundCloudLocalizer();
   private domOptimizer = new DomOptimizer();
   private player: WaveAudioPlayer | null = null;
   private hotCache: HotHistoryCache;
@@ -198,13 +197,13 @@ class OuWaveContentApp {
     // Load initial persisted settings
     const stored = await getStorageValues();
     this.eqSettings = stored.equalizer;
-    this.localizer.setEnabled(stored.localizerEnabled);
     this.domOptimizer.setEnabled(stored.ramOptimizationEnabled);
     this.postToMain({ type: 'SET_RAM_OPT', enabled: stored.ramOptimizationEnabled });
     this.postToMain({ type: 'SET_EQ_SETTINGS', settings: this.eqSettings });
 
-    // Load DB state & apply v1.0.1 cleanup (drop stale 'Other' + scale down old cold-start weights)
+    // Load DB state & run idempotent weight migrations
     await runV101WeightCleanup();
+    await runV103ColdStartBoost();
     this.filters = await getWaveFilters();
     this.sessionHistoryList = await getSessionHistory(200);
     await applyWeeklyDecayIfDue();
@@ -224,9 +223,6 @@ class OuWaveContentApp {
     // Listen to storage changes (live sync from popup or other tabs)
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local') return;
-      if (changes[STORAGE_KEYS.localizerEnabled]) {
-        this.localizer.setEnabled(Boolean(changes[STORAGE_KEYS.localizerEnabled].newValue));
-      }
       if (changes[STORAGE_KEYS.ramOptimizationEnabled]) {
         const enabled = Boolean(changes[STORAGE_KEYS.ramOptimizationEnabled].newValue);
         this.domOptimizer.setEnabled(enabled);
@@ -444,9 +440,9 @@ class OuWaveContentApp {
     this.coldStartDone = true;
     await setSetting('cold_start_seeded', true);
 
-    const likes = await fetchUserLikes(this.session, 50);
+    const likes = await fetchUserLikes(this.session, 80);
     const delta = scoreColdStart();
-    // Subtle cold-start cap so real listening quickly takes over recommendations
+    // Balanced cold-start cap: keeps recommendations relevant without drowning live votes
     for (const track of likes) {
       const genre = normalizeGenre(track.genre, track.tag_list);
       await addWeight(
@@ -454,13 +450,13 @@ class OuWaveContentApp {
         String(track.user_id),
         track.user?.username ?? '',
         delta.artistDelta,
-        1.5,
+        4.0,
       );
       if (genre) {
-        await addWeight('weights_genres', genre, genre, delta.genreTagDelta, 2.0);
+        await addWeight('weights_genres', genre, genre, delta.genreTagDelta, 5.0);
       }
       for (const tag of parseTrackTags(track.tag_list).slice(0, 3)) {
-        await addWeight('weights_tags', tag, tag, delta.genreTagDelta, 1.5);
+        await addWeight('weights_tags', tag, tag, delta.genreTagDelta, 3.5);
       }
       await upsertTrackHistory({
         trackId: track.id,

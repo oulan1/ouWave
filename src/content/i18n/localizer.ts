@@ -79,8 +79,7 @@ function preserveWhitespace(original: string, translated: string): string {
 export class SoundCloudLocalizer {
   private enabled = false;
   private observer: MutationObserver | null = null;
-  private pendingNodes = new Set<Node>();
-  private flushTimer: number | null = null;
+  private isFlushing = false;
 
   // Original text backups stored in WeakMap for instant lossless restore
   private originalTexts = new WeakMap<Text, string>();
@@ -188,42 +187,30 @@ export class SoundCloudLocalizer {
     }
   }
 
-  private scheduleFlush(): void {
-    if (this.flushTimer !== null) return;
-    this.flushTimer = window.setTimeout(() => {
-      this.flushTimer = null;
-      if (!this.enabled) {
-        this.pendingNodes.clear();
-        return;
-      }
-      const batch = [...this.pendingNodes];
-      this.pendingNodes.clear();
-      for (const node of batch) {
-        if (node.isConnected) {
-          this.processSubtree(node);
-        }
-      }
-    }, 80);
-  }
-
   private enable(): void {
-    const root = document.body ?? document.documentElement;
+    const root = document.documentElement ?? document.body;
     if (root) {
       this.processSubtree(root);
     }
 
+    // Translate synchronously inside MutationObserver BEFORE the browser paints the frame (zero English flash!)
     this.observer = new MutationObserver((mutations) => {
-      for (const m of mutations) {
-        if (m.type === 'childList') {
-          m.addedNodes.forEach((n) => this.pendingNodes.add(n));
-        } else if (m.type === 'characterData') {
-          this.pendingNodes.add(m.target);
-        } else if (m.type === 'attributes' && m.target instanceof Element) {
-          this.translateElementAttrs(m.target);
+      if (!this.enabled || this.isFlushing) return;
+      this.isFlushing = true;
+      try {
+        for (const m of mutations) {
+          if (m.type === 'childList') {
+            for (let i = 0; i < m.addedNodes.length; i += 1) {
+              this.processSubtree(m.addedNodes[i]);
+            }
+          } else if (m.type === 'characterData') {
+            this.translateTextNode(m.target as Text);
+          } else if (m.type === 'attributes' && m.target instanceof Element) {
+            this.translateElementAttrs(m.target);
+          }
         }
-      }
-      if (this.pendingNodes.size > 0) {
-        this.scheduleFlush();
+      } finally {
+        this.isFlushing = false;
       }
     });
 
@@ -239,11 +226,6 @@ export class SoundCloudLocalizer {
   }
 
   private disable(): void {
-    if (this.flushTimer !== null) {
-      clearTimeout(this.flushTimer);
-      this.flushTimer = null;
-    }
-    this.pendingNodes.clear();
     this.observer?.disconnect();
     this.observer = null;
 

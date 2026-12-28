@@ -23,10 +23,11 @@ describe('scoring engine', () => {
     await resetAllWaveData();
   });
 
-  it('uses gentle cold-start weights (8-10x smaller than active likes)', () => {
+  it('uses balanced cold-start weights (gentler than active likes +5/+3, strong enough to avoid noise)', () => {
     const cs = scoreColdStart();
-    expect(cs.artistDelta).toBeLessThanOrEqual(0.3);
-    expect(cs.genreTagDelta).toBeLessThanOrEqual(0.25);
+    expect(cs.artistDelta).toBeCloseTo(0.7, 2);
+    expect(cs.genreTagDelta).toBeCloseTo(0.55, 2);
+    expect(cs.artistDelta).toBeLessThan(scoreLike().artistDelta);
   });
 
   it('gives strictly 0/0 on seek back of 10s and 29s, and +3/+2 on >=30s once per play', () => {

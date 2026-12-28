@@ -34,6 +34,11 @@ const iifeEntries = [
     target: 'es2022',
   },
   {
+    entryPoints: [resolve(rootDir, 'src/content/i18n/early.ts')],
+    outfile: resolve(distDir, 'i18n-early.js'),
+    target: 'es2022',
+  },
+  {
     entryPoints: [resolve(rootDir, 'src/content/index.tsx')],
     outfile: resolve(distDir, 'content.js'),
     target: 'es2022',

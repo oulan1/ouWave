@@ -190,6 +190,35 @@ export async function runV101WeightCleanup(): Promise<void> {
   await txComplete(tx);
 }
 
+export async function runV103ColdStartBoost(): Promise<void> {
+  const alreadyBoosted = await getSetting<boolean>('v103_cold_start_boost', false);
+  if (alreadyBoosted) return;
+
+  const db = await openDatabase();
+  const weightStores = [STORES.weightsArtists, STORES.weightsGenres, STORES.weightsTags] as const;
+  const tx = db.transaction([...weightStores, STORES.settings], 'readwrite');
+
+  const hadCleanup = await reqToPromise<{ key: string; value: boolean } | undefined>(
+    tx.objectStore(STORES.settings).get('v101_weight_cleanup'),
+  );
+
+  if (hadCleanup?.value) {
+    for (const storeName of weightStores) {
+      const store = tx.objectStore(storeName);
+      const items = await reqToPromise<WeightRecord[]>(store.getAll());
+      for (const item of items) {
+        if (item.weight > 0 && item.weight < 2.5) {
+          const boosted = Math.min(5.0, Math.round(item.weight * 2.5 * 100) / 100);
+          store.put({ ...item, weight: boosted });
+        }
+      }
+    }
+  }
+
+  tx.objectStore(STORES.settings).put({ key: 'v103_cold_start_boost', value: true });
+  await txComplete(tx);
+}
+
 export async function upsertTrackHistory(record: TrackHistoryRecord): Promise<void> {
   const db = await openDatabase();
   const tx = db.transaction(STORES.trackHistory, 'readwrite');
