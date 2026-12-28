@@ -1190,10 +1190,11 @@ class OuWaveContentApp {
     }
     if (!track) return;
     const delta = liked ? scoreLike() : scoreUnlike();
+    // Passive non-Wave likes carry 0.5x weight so active Wave listening stays dominant
     await this.applyTrackWeights(
       track,
-      delta.artistDelta,
-      delta.genreTagDelta,
+      delta.artistDelta * 0.5,
+      delta.genreTagDelta * 0.5,
       0,
       delta.outcome,
       { liked },
@@ -1205,10 +1206,11 @@ class OuWaveContentApp {
     if (this.nativeLearnListened < 3) return; // ignore brief transient buffers
     this.nativeLearnFinalized = true;
     const delta = scorePlaybackEnd(this.nativeLearnListened, this.nativeLearnDuration || 180);
+    // Passive non-Wave listens carry 0.5x weight
     await this.applyTrackWeights(
       this.nativeLearnTrack,
-      delta.artistDelta,
-      delta.genreTagDelta,
+      delta.artistDelta * 0.5,
+      delta.genreTagDelta * 0.5,
       delta.cooldownMs,
       delta.outcome,
     );

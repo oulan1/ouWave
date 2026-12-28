@@ -124,16 +124,57 @@ export class TrackPageSync {
         height: 28px;
         margin: 0 6px;
       }
+      .ouwave-lyrics-sidebar-btn {
+        width: 100%;
+        height: 40px;
+        margin: 12px 0;
+        padding: 0 16px;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 85, 0, 0.55);
+        background: rgba(255, 85, 0, 0.12);
+        color: #ff6a1f;
+        font-family: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        cursor: pointer;
+        box-sizing: border-box;
+        transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+      }
+      .ouwave-lyrics-sidebar-btn:hover {
+        background: rgba(255, 85, 0, 0.22);
+        border-color: #ff5500;
+        color: #ffffff;
+        transform: translateY(-1px);
+      }
+      body.theme-light .ouwave-lyrics-sidebar-btn {
+        background: rgba(255, 85, 0, 0.08);
+        color: #e64d00;
+      }
+      body.theme-light .ouwave-lyrics-sidebar-btn:hover {
+        background: #ff5500;
+        color: #ffffff;
+      }
       .ouwave-lyrics-circle.floating {
         position: fixed;
         right: 24px;
         bottom: 66px;
-        width: 42px;
-        height: 42px;
+        width: auto;
+        height: 40px;
+        padding: 0 16px;
+        gap: 8px;
+        border-radius: 9999px;
         z-index: 99990;
-        background: rgba(24, 24, 28, 0.92);
+        background: rgba(24, 24, 28, 0.94);
         border: 1.5px solid #ff5500;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 85, 0, 0.2);
+        color: #ffffff;
+        font-family: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 85, 0, 0.22);
       }
       body.theme-light .ouwave-lyrics-circle {
         background: rgba(255, 85, 0, 0.08);
@@ -349,59 +390,39 @@ export class TrackPageSync {
     }
   }
 
-  /** Finds the track-page circular action button row (classic OR redesigned [Like][Comment][↑][🔗][🔁][+][↓][...]) */
-  private findTrackActionsRow(): HTMLElement | null {
-    const pickVisible = (els: NodeListOf<HTMLElement> | HTMLElement[]): HTMLElement | null => {
-      for (const el of els) {
-        const r = el.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) return el;
-      }
-      return null;
-    };
+  /** Finds the right-sidebar anchor directly above FANS (or below PLAYS/LIKES/REPOSTS stats) */
+  private findSidebarLyricsAnchor(): { parent: HTMLElement; before: Element | null } | null {
+    // 1. Find FANS / ФАНАТЫ section heading inside right sidebar (Light DOM + open Shadow DOM)
+    const candidates = deepQueryAll<HTMLElement>(document, 'h2, h3, h4, span, div');
+    for (const el of candidates) {
+      if (el.children.length > 1) continue;
+      const txt = el.textContent?.trim() ?? '';
+      if (!/^(FANS|ФАНАТЫ)$/i.test(txt)) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0 || rect.left < window.innerWidth * 0.45) continue;
 
-    // 1. Classic SoundCloud action group (pierces open shadowRoot too!)
-    const classic = pickVisible(
-      deepQueryAll<HTMLElement>(
-        document,
-        '.listenEngagement__actions .sc-button-group, .soundActions.listenEngagement__actions .sc-button-group, .listenEngagement .soundActions .sc-button-group',
-      ),
-    );
-    if (classic) return classic;
-
-    // 2. Redesigned track page: locate comment input anywhere (including open shadowRoot) and pick circular buttons row!
-    const commentInput = pickVisible(
-      deepQueryAll<HTMLElement>(
-        document,
-        'input[placeholder*="comment" i], input[placeholder*="комментар" i], textarea[placeholder*="comment" i], textarea[placeholder*="комментар" i]',
-      ),
-    );
-    if (commentInput) {
-      let cur: HTMLElement | null = commentInput.parentElement;
-      for (let d = 0; cur && d < 6 && cur.id !== 'content'; d += 1) {
-        const btns = cur.querySelectorAll<HTMLElement>('button');
-        const circularBtns = Array.from(btns).filter((b) => {
-          const r = b.getBoundingClientRect();
-          return r.width >= 26 && r.width <= 46 && Math.abs(r.width - r.height) <= 8;
-        });
-        if (circularBtns.length >= 3) {
-          const lastBtn = circularBtns[circularBtns.length - 1];
-          return lastBtn.parentElement ?? cur;
+      // Walk up to the direct section block for FANS so we insert cleanly right above it
+      let section: HTMLElement | null = el;
+      for (let d = 0; d < 5 && section?.parentElement; d += 1) {
+        const parentEl: HTMLElement = section.parentElement;
+        if (parentEl.children.length >= 2 && parentEl.getBoundingClientRect().height > rect.height + 60) {
+          return { parent: parentEl, before: section };
         }
-        cur = cur.parentElement;
+        section = parentEl;
       }
+      if (el.parentElement) return { parent: el.parentElement, before: el };
     }
 
-    // 3. Fallback by More / Share button anywhere inside document/open shadowRoots
-    const moreOrShare = pickVisible(
-      deepQueryAll<HTMLElement>(
-        document,
-        'button.sc-button-more, button[aria-label*="More" i], button[aria-label*="Ещё" i], button[title*="More" i], button[title*="Ещё" i], button.sc-button-share, button[aria-label*="Share" i], button[aria-label*="Поделиться" i]',
-      ),
-    );
-    return moreOrShare?.parentElement ?? null;
+    // 2. Fallback: classic .l-sidebar-right
+    const sidebar = deepQueryAll<HTMLElement>(document, '.l-sidebar-right')[0];
+    if (sidebar && sidebar.getBoundingClientRect().width > 0) {
+      return { parent: sidebar, before: sidebar.firstElementChild };
+    }
+
+    return null;
   }
 
-  /** Injects circular Lyrics/Karaoke button into the track page action bar (with floating fallback if DOM is closed Shadow/MFE!) */
+  /** Injects a prominent "Текст песни" button right above FANS in the track sidebar (floating pill fallback if closed Shadow/MFE) */
   syncTrackPageLyricsButton(show: boolean): void {
     this.ensureStyle();
     if (!show) {
@@ -410,15 +431,14 @@ export class TrackPageSync {
       return;
     }
 
-    const actionsBar = this.findTrackActionsRow();
+    const sidebarAnchor = this.findSidebarLyricsAnchor();
 
     if (!this.lyricsBtn) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'ouwave-lyrics-circle';
-      btn.title = 'Текст песни / Караоке (LRCLIB)';
+      btn.title = 'Открыть текст песни / караоке (LRCLIB)';
       btn.setAttribute('aria-label', 'Текст песни');
-      btn.innerHTML = LYRICS_SVG;
+      btn.innerHTML = `${LYRICS_SVG}<span>Текст песни</span>`;
       btn.addEventListener('click', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
@@ -427,36 +447,23 @@ export class TrackPageSync {
       this.lyricsBtn = btn;
     }
 
-    if (actionsBar) {
-      this.lyricsBtn.classList.remove('floating');
-      if (this.lyricsBtn.parentElement !== actionsBar) {
-        const siblingBtn = Array.from(actionsBar.querySelectorAll<HTMLElement>('button')).find(
-          (b) => {
-            const r = b.getBoundingClientRect();
-            return (
-              b !== this.lyricsBtn &&
-              r.width >= 26 &&
-              r.width <= 46 &&
-              Math.abs(r.width - r.height) <= 8
-            );
-          },
-        );
-        if (siblingBtn) {
-          const r = siblingBtn.getBoundingClientRect();
-          const sz = `${Math.round(r.height)}px`;
-          this.lyricsBtn.style.width = sz;
-          this.lyricsBtn.style.height = sz;
+    if (sidebarAnchor) {
+      this.lyricsBtn.className = 'ouwave-lyrics-sidebar-btn';
+      if (
+        this.lyricsBtn.parentElement !== sidebarAnchor.parent ||
+        (sidebarAnchor.before && this.lyricsBtn.nextElementSibling !== sidebarAnchor.before)
+      ) {
+        if (sidebarAnchor.before && sidebarAnchor.before.parentElement === sidebarAnchor.parent) {
+          sidebarAnchor.parent.insertBefore(this.lyricsBtn, sidebarAnchor.before);
+        } else {
+          sidebarAnchor.parent.prepend(this.lyricsBtn);
         }
-        actionsBar.appendChild(this.lyricsBtn);
       }
       return;
     }
 
-    // Failsafe: if SoundCloud wrapped the track hero inside a closed Shadow DOM / opaque container,
-    // render a sleek fixed circular Lyrics button right on the track page so it's ALWAYS visible!
-    this.lyricsBtn.classList.add('floating');
-    this.lyricsBtn.style.removeProperty('width');
-    this.lyricsBtn.style.removeProperty('height');
+    // Failsafe if sidebar lives inside an unreachable container: visible labeled floating pill
+    this.lyricsBtn.className = 'ouwave-lyrics-circle floating';
     if (this.lyricsBtn.parentElement !== document.body) {
       (document.body ?? document.documentElement).appendChild(this.lyricsBtn);
     }
