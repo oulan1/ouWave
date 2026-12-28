@@ -2221,6 +2221,7 @@ class OuWaveContentApp {
         tasteOnlyMode={this.tasteOnlyMode}
         oledEnabled={this.oledEnabled}
         liquidGlassIntensity={this.liquidGlassConfig.intensity}
+        accentColor={this.accentColor}
         defaultPlaylistTitle={this.defaultPlaylistTitle}
         addedToPlaylist={Boolean(this.currentTrack && this.addedPlaylistTrackId === this.currentTrack.id)}
         getAudioBands={() =>

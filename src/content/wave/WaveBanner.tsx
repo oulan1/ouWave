@@ -32,6 +32,7 @@ export interface WaveBannerProps {
   tasteOnlyMode?: boolean;
   oledEnabled?: boolean;
   liquidGlassIntensity?: number;
+  accentColor?: string;
   defaultPlaylistTitle?: string;
   addedToPlaylist?: boolean;
   getAudioBands: () => { bass: number; mid: number; treble: number; beat: number };
@@ -116,25 +117,35 @@ export function WaveBanner(props: WaveBannerProps) {
 
       ctx.clearRect(0, 0, w, h);
 
-      // Soft ambient backdrop gradient blending cover colors + warm SC orange
+      const accentHex =
+        props.accentColor && /^#[0-9a-fA-F]{6}$/.test(props.accentColor)
+          ? props.accentColor
+          : '#ff5500';
+      const isDefaultPalette =
+        props.palette.primary.toLowerCase() === '#ff5500' || !props.track;
+      const primaryColor = isDefaultPalette ? accentHex : props.palette.primary;
+      const secondaryColor = isDefaultPalette ? accentHex : props.palette.secondary;
+      const crestColor = accentHex;
+
+      // Soft ambient backdrop gradient blending cover colors + chosen accent color
       const bgGrad = ctx.createLinearGradient(0, 0, w, h);
-      bgGrad.addColorStop(0, props.palette.primary + '38');
-      bgGrad.addColorStop(0.55, props.palette.secondary + '26');
-      bgGrad.addColorStop(1, '#ff5500' + '36');
+      bgGrad.addColorStop(0, primaryColor + '38');
+      bgGrad.addColorStop(0.55, secondaryColor + '26');
+      bgGrad.addColorStop(1, accentHex + '36');
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, w, h);
 
       // Beat-synced radial glow orbs that breathe gently with kick drum
       const orbRadius = Math.max(w, h) * (0.28 + kick * 0.14);
       const orb1 = ctx.createRadialGradient(w * 0.22, h * 0.52, 0, w * 0.22, h * 0.52, orbRadius);
-      orb1.addColorStop(0, props.palette.primary + (hasAudio ? '55' : '38'));
-      orb1.addColorStop(1, props.palette.primary + '00');
+      orb1.addColorStop(0, primaryColor + (hasAudio ? '55' : '38'));
+      orb1.addColorStop(1, primaryColor + '00');
       ctx.fillStyle = orb1;
       ctx.fillRect(0, 0, w, h);
 
       const orb2 = ctx.createRadialGradient(w * 0.78, h * 0.46, 0, w * 0.78, h * 0.46, orbRadius * 0.92);
-      orb2.addColorStop(0, '#ff5500' + (hasAudio ? '4a' : '2f'));
-      orb2.addColorStop(1, '#ff550000');
+      orb2.addColorStop(0, accentHex + (hasAudio ? '4a' : '2f'));
+      orb2.addColorStop(1, accentHex + '00');
       ctx.fillStyle = orb2;
       ctx.fillRect(0, 0, w, h);
 
@@ -145,7 +156,7 @@ export function WaveBanner(props: WaveBannerProps) {
           freq: 0.0052,
           speed: 0.85,
           alpha: 0.24 + kick * 0.08,
-          color: props.palette.primary,
+          color: primaryColor,
           yBase: h * (0.64 - kick * 0.045),
         },
         {
@@ -153,7 +164,7 @@ export function WaveBanner(props: WaveBannerProps) {
           freq: 0.0074,
           speed: -0.62,
           alpha: 0.19 + kick * 0.07,
-          color: '#ff5500',
+          color: accentHex,
           yBase: h * (0.72 - kick * 0.03),
         },
         {
@@ -161,7 +172,7 @@ export function WaveBanner(props: WaveBannerProps) {
           freq: 0.0096,
           speed: 1.05,
           alpha: 0.15,
-          color: props.palette.secondary,
+          color: secondaryColor,
           yBase: h * 0.8,
         },
       ];
@@ -195,7 +206,7 @@ export function WaveBanner(props: WaveBannerProps) {
         if (x === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
-      ctx.strokeStyle = '#ff8a4c';
+      ctx.strokeStyle = crestColor;
       ctx.lineWidth = 1.2 + kick * 1.1;
       ctx.globalAlpha = 0.22 + kick * 0.28;
       ctx.stroke();
@@ -238,7 +249,7 @@ export function WaveBanner(props: WaveBannerProps) {
       ro?.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [props.playing, props.palette.primary, props.palette.secondary, props.palette.accent]);
+  }, [props.playing, props.palette.primary, props.palette.secondary, props.palette.accent, props.accentColor, props.track?.id]);
 
   const progressPct = props.duration > 0 ? Math.min(100, (props.currentTime / props.duration) * 100) : 0;
   const bufferPct = props.duration > 0 ? Math.min(100, (props.buffered / props.duration) * 100) : 0;
@@ -406,7 +417,7 @@ export function WaveBanner(props: WaveBannerProps) {
                   }}
                 />
               ) : (
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="#ff5500" opacity="0.8">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="var(--ow-accent, #ff5500)" opacity="0.8">
                   <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />
                 </svg>
               )}

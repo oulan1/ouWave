@@ -90,8 +90,8 @@
 .kr-glow {
   position: absolute;
   inset: -40px;
-  background: radial-gradient(circle at 20% 15%, var(--kr-glow-color, rgba(255, 85, 0, 0.24)), transparent 55%),
-              radial-gradient(circle at 82% 85%, rgba(255, 85, 0, 0.16), transparent 52%);
+  background: radial-gradient(circle at 20% 15%, var(--kr-glow-color, rgba(var(--ow-accent-rgb, 255, 85, 0), 0.24)), transparent 55%),
+              radial-gradient(circle at 82% 85%, rgba(var(--ow-accent-rgb, 255, 85, 0), 0.18), transparent 52%);
   pointer-events: none;
   z-index: 0;
 }
@@ -154,8 +154,8 @@
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(255, 85, 0, 0.16);
-  border: 1px solid rgba(255, 85, 0, 0.4);
+  background: rgba(var(--ow-accent-rgb, 255, 85, 0), 0.16);
+  border: 1px solid rgba(var(--ow-accent-rgb, 255, 85, 0), 0.4);
   color: var(--kr-accent);
   letter-spacing: 0.02em;
 }
@@ -244,7 +244,7 @@
   color: var(--kr-text);
   transform: scale(1.02);
   opacity: 1;
-  text-shadow: 0 2px 24px rgba(255, 85, 0, 0.26);
+  text-shadow: 0 2px 24px rgba(var(--ow-accent-rgb, 255, 85, 0), 0.28);
 }
 
 .kr-line.plain {
@@ -268,8 +268,8 @@
 }
 
 .kr-word.current {
-  color: #ff7a33;
-  text-shadow: 0 0 18px rgba(255, 85, 0, 0.55);
+  color: var(--kr-accent);
+  text-shadow: 0 0 18px rgba(var(--ow-accent-rgb, 255, 85, 0), 0.55);
 }
 
 .kr-empty {
