@@ -2,6 +2,11 @@ const AD_STYLE_ID = 'ouwave-adblock-style';
 
 const AD_BLOCK_CSS = `
   /* SoundCloud visual ads, upsell banners & Artist/Next Pro promos */
+  .homeCreditTracker,
+  .sidebarModule:has(iframe[title="Artist tools"]),
+  .sidebarModule:has(iframe[src*="credit-tracker"]),
+  iframe[title="Artist tools"],
+  iframe[src*="/embeds/credit-tracker"],
   .l-product-banners,
   .bannerAd,
   .adBanner,
