@@ -106,6 +106,20 @@ const BADGE_CSS = `
     transform: scale(1.14);
     filter: drop-shadow(0 0 7px rgba(168, 85, 247, 0.8));
   }
+  a.ouwave-supporter-name,
+  a.ouwave-supporter-name:link,
+  a.ouwave-supporter-name:visited,
+  a.ouwave-supporter-name:active,
+  .ouwave-supporter-name {
+    color: #c084fc !important;
+    text-shadow: 0 0 8px rgba(168, 85, 247, 0.28);
+    transition: color 0.14s ease, text-shadow 0.14s ease;
+  }
+  a.ouwave-supporter-name:hover,
+  .ouwave-supporter-name:hover {
+    color: #d8b4fe !important;
+    text-shadow: 0 0 10px rgba(192, 132, 252, 0.55);
+  }
   #${TOOLTIP_ID} {
     position: fixed !important;
     z-index: 2147483647 !important;
@@ -238,20 +252,11 @@ export class SupporterBadges {
     return true;
   }
 
-  private createBadge(doc: Document, isLarge: boolean): HTMLSpanElement {
-    ensureStyleAndTooltip(doc);
-    const badge = doc.createElement('span');
-    badge.className = isLarge
-      ? 'ouwave-supporter-badge ouwave-supporter-badge--large'
-      : 'ouwave-supporter-badge';
-    badge.setAttribute('role', 'img');
-    badge.setAttribute('aria-label', TOOLTIP_TEXT);
-    badge.innerHTML = makePurpleLogoSvg();
-
+  private bindTooltip(doc: Document, el: HTMLElement, hideOnClick = false): void {
     const showTip = () => {
-      if (!badge.isConnected) return;
+      if (!el.isConnected) return;
       const tip = ensureStyleAndTooltip(doc);
-      const r = badge.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
       tip.classList.add('visible');
       const tipW = tip.offsetWidth || 270;
       const tipH = tip.offsetHeight || 32;
@@ -266,26 +271,50 @@ export class SupporterBadges {
       doc.getElementById(TOOLTIP_ID)?.classList.remove('visible');
     };
 
-    badge.addEventListener('pointerenter', showTip);
-    badge.addEventListener('mouseenter', showTip);
-    badge.addEventListener('pointerleave', hideTip);
-    badge.addEventListener('mouseleave', hideTip);
-    badge.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      hideTip();
-    });
+    el.addEventListener('pointerenter', showTip);
+    el.addEventListener('mouseenter', showTip);
+    el.addEventListener('pointerleave', hideTip);
+    el.addEventListener('mouseleave', hideTip);
+    if (hideOnClick) {
+      el.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        hideTip();
+      });
+    } else {
+      el.addEventListener('click', hideTip);
+    }
+  }
 
+  private createBadge(doc: Document, isLarge: boolean): HTMLSpanElement {
+    ensureStyleAndTooltip(doc);
+    const badge = doc.createElement('span');
+    badge.className = isLarge
+      ? 'ouwave-supporter-badge ouwave-supporter-badge--large'
+      : 'ouwave-supporter-badge';
+    badge.setAttribute('role', 'img');
+    badge.setAttribute('aria-label', TOOLTIP_TEXT);
+    badge.innerHTML = makePurpleLogoSvg();
+    this.bindTooltip(doc, badge, true);
     return badge;
   }
 
   private attachBadge(doc: Document, anchor: HTMLAnchorElement): void {
-    // Prevent duplicate badge right after this anchor
-    if (anchor.nextElementSibling?.classList.contains('ouwave-supporter-badge')) return;
-    if (anchor.querySelector('.ouwave-supporter-badge')) return;
+    const insideProfileHeading = Boolean(anchor.closest('.profileHeaderInfo__userName, h1'));
+    if (insideProfileHeading) {
+      // Badge icon ONLY on the supporter's profile heading
+      if (anchor.nextElementSibling?.classList.contains('ouwave-supporter-badge')) return;
+      if (anchor.querySelector('.ouwave-supporter-badge')) return;
+      anchor.after(this.createBadge(doc, true));
+      return;
+    }
 
-    const isLarge = Boolean(anchor.closest('.profileHeaderInfo__userName, h1'));
-    anchor.after(this.createBadge(doc, isLarge));
+    // Everywhere else (tracks, playlists, feed, cards, comments): lilac nickname ONLY, no cloud icon!
+    if (anchor.classList.contains('ouwave-supporter-name')) return;
+    ensureStyleAndTooltip(doc);
+    anchor.classList.add('ouwave-supporter-name');
+    anchor.setAttribute('data-ouwave-supporter', '1');
+    this.bindTooltip(doc, anchor, false);
   }
 
   private scanDoc(doc: Document): void {

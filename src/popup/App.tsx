@@ -3,6 +3,7 @@ import { getPresetName } from '../shared/eq-presets';
 import {
   getStorageValues,
   setAdBlockEnabled,
+  setDefaultPlaylist,
   setLocalizerEnabled,
   setRamOptimizationEnabled,
   setTasteOnlyMode,
@@ -11,6 +12,7 @@ import type {
   EqualizerSettings,
   ListeningStatsSummary,
   MemoryStats,
+  OwnedPlaylistSummary,
   UpdateCache,
   WaveDashboardData,
   WeightRecord,
@@ -81,6 +83,8 @@ export function App() {
   const [ramOptOn, setRamOptOn] = useState(true);
   const [adBlockOn, setAdBlockOn] = useState(true);
   const [tasteOnlyOn, setTasteOnlyOn] = useState(false);
+  const [ownedPlaylists, setOwnedPlaylists] = useState<OwnedPlaylistSummary[]>([]);
+  const [defaultPlaylistId, setDefaultPlaylistId] = useState<number | null>(null);
   const [eqSettings, setEqSettings] = useState<EqualizerSettings | null>(null);
   const [updateCache, setUpdateCache] = useState<UpdateCache | null>(null);
   const [memStats, setMemStats] = useState<MemoryStats | null>(null);
@@ -135,6 +139,7 @@ export function App() {
       setRamOptOn(vals.ramOptimizationEnabled);
       setAdBlockOn(vals.adBlockEnabled);
       setTasteOnlyOn(vals.tasteOnlyMode);
+      setDefaultPlaylistId(vals.defaultPlaylistId);
       setEqSettings(vals.equalizer);
       setUpdateCache(vals.updateCache);
 
@@ -157,6 +162,14 @@ export function App() {
       }
 
       await Promise.all([refreshMemory(), refreshDashboard()]);
+      try {
+        const pls = (await chrome.runtime.sendMessage({
+          type: 'GET_OWNED_PLAYLISTS',
+        })) as OwnedPlaylistSummary[] | null;
+        if (Array.isArray(pls)) setOwnedPlaylists(pls);
+      } catch {
+        // Not logged in or SC tab loading
+      }
     })();
   }, []);
 
@@ -183,6 +196,14 @@ export function App() {
   const handleToggleTasteOnly = async (next: boolean) => {
     setTasteOnlyOn(next);
     await setTasteOnlyMode(next);
+  };
+
+  const handleSelectDefaultPlaylist = async (rawId: string) => {
+    const id = rawId ? Number(rawId) : null;
+    const found = ownedPlaylists.find((p) => p.id === id);
+    const title = found?.title ?? '';
+    setDefaultPlaylistId(id);
+    await setDefaultPlaylist(id, title);
   };
 
   const handleTrimNow = async () => {
@@ -490,6 +511,36 @@ export function App() {
           <button type="button" class="pp-small-btn sc" onClick={handleOpenSettings}>
             Открыть в настройках SC
           </button>
+        </div>
+      </section>
+
+      {/* Default 1-click playlist selector */}
+      <section class="pp-card">
+        <div class="pp-row" style="flex-direction:column;align-items:stretch;gap:6px;">
+          <div class="pp-row-text">
+            <span class="pp-label">Плейлист для сохранения в 1 клик</span>
+            <span class="pp-hint">
+              Кнопка «Добавить в плейлист» в «Моей волне» сохраняет сюда
+            </span>
+          </div>
+          <select
+            value={defaultPlaylistId ?? ''}
+            onChange={(e) =>
+              void handleSelectDefaultPlaylist((e.target as HTMLSelectElement).value)
+            }
+            style="width:100%;height:30px;padding:0 8px;border-radius:6px;background:var(--surface-2);color:var(--text);border:1px solid var(--border);font-family:inherit;font-size:12px;outline:none;cursor:pointer;"
+          >
+            <option value="">
+              {ownedPlaylists.length === 0
+                ? 'Плейлисты не найдены (войдите в SC)'
+                : '— Не выбран —'}
+            </option>
+            {ownedPlaylists.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title} ({p.trackCount})
+              </option>
+            ))}
+          </select>
         </div>
       </section>
 

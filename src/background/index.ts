@@ -110,6 +110,7 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse
     msg.type === 'TRIM_SC_NOW' ||
     msg.type === 'GET_WAVE_DASHBOARD' ||
     msg.type === 'GET_LISTENING_STATS' ||
+    msg.type === 'GET_OWNED_PLAYLISTS' ||
     msg.type === 'UNMUTE_ARTIST' ||
     msg.type === 'UNBAN_TRACK'
   ) {

@@ -155,11 +155,19 @@ export interface MemoryStats {
 
 export type NativeEqStatus = 'idle' | 'connected' | 'cors-blocked' | 'unsupported';
 
+export interface OwnedPlaylistSummary {
+  id: number;
+  title: string;
+  trackCount: number;
+}
+
 export interface ExtensionSettings {
   localizerEnabled: boolean;
   ramOptimizationEnabled: boolean;
   adBlockEnabled: boolean;
   tasteOnlyMode: boolean;
+  defaultPlaylistId: number | null;
+  defaultPlaylistTitle: string;
   equalizer: EqualizerSettings;
   updateCache: UpdateCache;
 }
@@ -169,6 +177,8 @@ export const STORAGE_KEYS = {
   ramOptimizationEnabled: 'ouwave_ram_opt_enabled',
   adBlockEnabled: 'ouwave_adblock_enabled',
   tasteOnlyMode: 'ouwave_taste_only_mode',
+  defaultPlaylistId: 'ouwave_default_playlist_id',
+  defaultPlaylistTitle: 'ouwave_default_playlist_title',
   equalizer: 'ouwave_eq_settings',
   updateCache: 'ouwave_update_cache',
 } as const;
@@ -226,6 +236,7 @@ export type RuntimeMessage =
   | { type: 'TRIM_SC_NOW' }
   | { type: 'GET_WAVE_DASHBOARD' }
   | { type: 'GET_LISTENING_STATS' }
+  | { type: 'GET_OWNED_PLAYLISTS' }
   | { type: 'UNMUTE_ARTIST'; artistId: number }
   | { type: 'UNBAN_TRACK'; trackId: number }
   | { type: 'RESET_WAVE' }

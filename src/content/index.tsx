@@ -30,8 +30,10 @@ import { ACTIVITY_PROFILE, isDisplayableGenre, normalizeGenre } from '../shared/
 import { HotHistoryCache } from '../shared/lru-history';
 import { buildWaveQueue } from '../shared/recommender';
 import {
+  addTrackToPlaylistRemote,
   fetchCharts,
   fetchMe,
+  fetchOwnedPlaylists,
   fetchRelatedTracks,
   fetchTrackById,
   fetchUserLikes,
@@ -127,6 +129,10 @@ class OuWaveContentApp {
   private theme: SiteTheme = 'dark';
   private eqSettings: EqualizerSettings = DEFAULT_EQ_SETTINGS;
   private tasteOnlyMode = false;
+  private defaultPlaylistId: number | null = null;
+  private defaultPlaylistTitle = '';
+  private addedPlaylistTrackId: number | null = null;
+  private addedPlaylistTimer: number | null = null;
   private nativeEqStatus: NativeEqStatus = 'idle';
   private session: SessionInfo = { clientId: null, oauthToken: null, currentUser: null };
   private filters: WaveFilters = { ...DEFAULT_WAVE_FILTERS };
@@ -339,6 +345,8 @@ class OuWaveContentApp {
     const stored = await getStorageValues();
     this.eqSettings = stored.equalizer;
     this.tasteOnlyMode = stored.tasteOnlyMode;
+    this.defaultPlaylistId = stored.defaultPlaylistId;
+    this.defaultPlaylistTitle = stored.defaultPlaylistTitle;
     this.domOptimizer.setEnabled(stored.ramOptimizationEnabled);
     this.adBlocker.setEnabled(stored.adBlockEnabled);
     this.supporterBadges.start();
@@ -377,6 +385,17 @@ class OuWaveContentApp {
       }
       if (changes[STORAGE_KEYS.tasteOnlyMode]) {
         this.tasteOnlyMode = Boolean(changes[STORAGE_KEYS.tasteOnlyMode].newValue);
+        this.renderWave();
+      }
+      if (changes[STORAGE_KEYS.defaultPlaylistId] || changes[STORAGE_KEYS.defaultPlaylistTitle]) {
+        if (changes[STORAGE_KEYS.defaultPlaylistId]) {
+          const val = changes[STORAGE_KEYS.defaultPlaylistId].newValue;
+          this.defaultPlaylistId = typeof val === 'number' ? val : null;
+        }
+        if (changes[STORAGE_KEYS.defaultPlaylistTitle]) {
+          const t = changes[STORAGE_KEYS.defaultPlaylistTitle].newValue;
+          this.defaultPlaylistTitle = typeof t === 'string' ? t : '';
+        }
         this.renderWave();
       }
       if (changes[STORAGE_KEYS.equalizer]?.newValue) {
@@ -613,6 +632,14 @@ class OuWaveContentApp {
 
     if (msg.type === 'GET_LISTENING_STATS') {
       return getListeningStatsSummary();
+    }
+
+    if (msg.type === 'GET_OWNED_PLAYLISTS') {
+      if (this.session.oauthToken && !this.session.currentUser && this.session.clientId) {
+        const me = await fetchMe(this.session);
+        if (me) this.session.currentUser = me;
+      }
+      return fetchOwnedPlaylists(this.session);
     }
 
     if (msg.type === 'UNMUTE_ARTIST') {
@@ -1171,6 +1198,33 @@ class OuWaveContentApp {
     } else {
       this.showStatus(nextLiked ? 'Лайк добавлен (+5 артист, +3 жанр)' : 'Лайк снят', 2400);
     }
+  }
+
+  private async handleAddToPlaylist(): Promise<void> {
+    if (!this.currentTrack) return;
+    if (!this.defaultPlaylistId) {
+      this.showStatus('Выберите плейлист по умолчанию в popup ouWave', 3200);
+      return;
+    }
+    const track = this.currentTrack;
+    const res = await addTrackToPlaylistRemote(this.defaultPlaylistId, track.id, this.session);
+    if (res.needsAuth) {
+      this.showStatus('Войдите в SoundCloud, чтобы добавлять треки в плейлист', 3200);
+      return;
+    }
+    if (!res.ok) {
+      this.showStatus('Не удалось добавить трек в плейлист', 3000);
+      return;
+    }
+    this.addedPlaylistTrackId = track.id;
+    this.renderWave();
+    if (this.addedPlaylistTimer !== null) clearTimeout(this.addedPlaylistTimer);
+    this.addedPlaylistTimer = window.setTimeout(() => {
+      this.addedPlaylistTrackId = null;
+      this.renderWave();
+    }, 2400);
+    const label = this.defaultPlaylistTitle ? `«${this.defaultPlaylistTitle}»` : 'плейлист';
+    this.showStatus(res.alreadyExists ? `Уже в ${label}` : `Добавлено в ${label}`, 2600);
   }
 
   private async handleDislike(): Promise<void> {
@@ -1896,6 +1950,8 @@ class OuWaveContentApp {
         syncPulse={this.syncPulse}
         hasLyrics={Boolean(this.waveLyrics)}
         tasteOnlyMode={this.tasteOnlyMode}
+        defaultPlaylistTitle={this.defaultPlaylistTitle}
+        addedToPlaylist={Boolean(this.currentTrack && this.addedPlaylistTrackId === this.currentTrack.id)}
         getAudioBands={() =>
           this.player?.getAudioBands() ?? { bass: 0, mid: 0, treble: 0, beat: 0 }
         }
@@ -1914,6 +1970,7 @@ class OuWaveContentApp {
         }}
         onToggleLike={() => void this.handleToggleLike()}
         onDislike={() => void this.handleDislike()}
+        onAddToPlaylist={() => void this.handleAddToPlaylist()}
         onOpenLyrics={() => void this.openLyricsFromContext()}
         onTogglePip={() => void this.handleTogglePip()}
         onChangeFilters={(f) => void this.handleChangeFilters(f)}

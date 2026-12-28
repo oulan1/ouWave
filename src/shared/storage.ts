@@ -45,6 +45,8 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
     STORAGE_KEYS.ramOptimizationEnabled,
     STORAGE_KEYS.adBlockEnabled,
     STORAGE_KEYS.tasteOnlyMode,
+    STORAGE_KEYS.defaultPlaylistId,
+    STORAGE_KEYS.defaultPlaylistTitle,
     STORAGE_KEYS.equalizer,
     STORAGE_KEYS.updateCache,
   ]);
@@ -66,6 +68,14 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
       typeof raw[STORAGE_KEYS.tasteOnlyMode] === 'boolean'
         ? raw[STORAGE_KEYS.tasteOnlyMode]
         : false,
+    defaultPlaylistId:
+      typeof raw[STORAGE_KEYS.defaultPlaylistId] === 'number'
+        ? raw[STORAGE_KEYS.defaultPlaylistId]
+        : null,
+    defaultPlaylistTitle:
+      typeof raw[STORAGE_KEYS.defaultPlaylistTitle] === 'string'
+        ? raw[STORAGE_KEYS.defaultPlaylistTitle]
+        : '',
     equalizer: sanitizeEqSettings(raw[STORAGE_KEYS.equalizer]),
     updateCache:
       raw[STORAGE_KEYS.updateCache] && typeof raw[STORAGE_KEYS.updateCache] === 'object'
@@ -88,6 +98,13 @@ export async function setAdBlockEnabled(enabled: boolean): Promise<void> {
 
 export async function setTasteOnlyMode(enabled: boolean): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEYS.tasteOnlyMode]: enabled });
+}
+
+export async function setDefaultPlaylist(id: number | null, title: string): Promise<void> {
+  await chrome.storage.local.set({
+    [STORAGE_KEYS.defaultPlaylistId]: id,
+    [STORAGE_KEYS.defaultPlaylistTitle]: title,
+  });
 }
 
 export async function getEqualizerSettings(): Promise<EqualizerSettings> {

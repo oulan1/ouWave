@@ -131,6 +131,61 @@ export async function fetchUserLikes(
     .filter((t): t is ScTrack => Boolean(t && t.id));
 }
 
+export async function fetchOwnedPlaylists(
+  session: SessionInfo,
+): Promise<{ id: number; title: string; trackCount: number }[]> {
+  const userId = session.currentUser?.id;
+  if (!userId || !session.oauthToken || !session.clientId) return [];
+  const data = await fetchJson<{
+    collection?: { id?: number; title?: string; user_id?: number; track_count?: number; tracks?: { id?: number }[] }[];
+  }>(`${API_BASE}/users/${userId}/playlists?limit=50`, session);
+  const out: { id: number; title: string; trackCount: number }[] = [];
+  for (const p of data?.collection ?? []) {
+    if (!p?.id || !p.title) continue;
+    if (p.user_id && p.user_id !== userId) continue;
+    out.push({
+      id: p.id,
+      title: p.title,
+      trackCount: typeof p.track_count === 'number' ? p.track_count : (p.tracks?.length ?? 0),
+    });
+  }
+  return out;
+}
+
+export async function addTrackToPlaylistRemote(
+  playlistId: number,
+  trackId: number,
+  session: SessionInfo,
+): Promise<{ ok: boolean; alreadyExists?: boolean; needsAuth?: boolean }> {
+  if (!session.oauthToken || !session.clientId) {
+    return { ok: false, needsAuth: true };
+  }
+  try {
+    const existing = await fetchJson<{ tracks?: { id?: number }[] }>(
+      `${API_BASE}/playlists/${playlistId}`,
+      session,
+    );
+    const ids = (existing?.tracks ?? [])
+      .map((t) => t?.id)
+      .filter((id): id is number => typeof id === 'number' && id > 0);
+    if (ids.includes(trackId)) {
+      return { ok: true, alreadyExists: true };
+    }
+    const url = appendClientId(`${API_BASE}/playlists/${playlistId}`, session.clientId);
+    const res = await fetch(url, {
+      method: 'PUT',
+      headers: {
+        ...buildHeaders(session),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ playlist: { tracks: [...ids, trackId] } }),
+    });
+    return { ok: res.ok, alreadyExists: false };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export async function fetchUserPlaylists(
   session: SessionInfo,
   limit = 25,

@@ -113,6 +113,32 @@ export class BottomPlayerSync {
         min-width: 180px !important;
         visibility: visible !important;
       }
+      .playControls[data-ouwave-wave-bar='true'] .playControl {
+        position: relative !important;
+        background-image: none !important;
+      }
+      .playControls[data-ouwave-wave-bar='true'] .playControl > * {
+        opacity: 0 !important;
+      }
+      .playControls[data-ouwave-wave-bar='true'] .playControl::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background-repeat: no-repeat;
+        background-position: center;
+        background-size: 16px 16px;
+        pointer-events: none;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23111111'%3E%3Cpath d='M8 5v14l11-7z'/%3E%3C/svg%3E");
+      }
+      .playControls[data-ouwave-wave-bar='true'] .playControl.playing::after {
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23111111'%3E%3Crect x='6' y='5' width='4.2' height='14' rx='1'/%3E%3Crect x='13.8' y='5' width='4.2' height='14' rx='1'/%3E%3C/svg%3E");
+      }
+      body.theme-light .playControls[data-ouwave-wave-bar='true'] .playControl::after {
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Cpath d='M8 5v14l11-7z'/%3E%3C/svg%3E");
+      }
+      body.theme-light .playControls[data-ouwave-wave-bar='true'] .playControl.playing::after {
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Crect x='6' y='5' width='4.2' height='14' rx='1'/%3E%3Crect x='13.8' y='5' width='4.2' height='14' rx='1'/%3E%3C/svg%3E");
+      }
       .ouwave-badge {
         display: flex;
         align-items: center;

@@ -28,6 +28,8 @@ export interface WaveBannerProps {
   syncPulse?: boolean;
   hasLyrics?: boolean;
   tasteOnlyMode?: boolean;
+  defaultPlaylistTitle?: string;
+  addedToPlaylist?: boolean;
   getAudioBands: () => { bass: number; mid: number; treble: number; beat: number };
   onTogglePlay: () => void;
   onPrev: () => void;
@@ -37,6 +39,7 @@ export interface WaveBannerProps {
   onToggleMute: () => void;
   onToggleLike: () => void;
   onDislike: () => void;
+  onAddToPlaylist?: () => void;
   onOpenLyrics?: () => void;
   onTogglePip?: () => void;
   onChangeFilters: (next: WaveFilters) => void;
@@ -484,6 +487,38 @@ export function WaveBanner(props: WaveBannerProps) {
                 <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17" />
               </svg>
             </button>
+
+            {props.onAddToPlaylist && (
+              <button
+                type="button"
+                class={`ow-icon-btn ${props.addedToPlaylist ? 'active' : ''}`}
+                title={
+                  props.defaultPlaylistTitle
+                    ? `Добавить в плейлист «${props.defaultPlaylistTitle}»`
+                    : 'Добавить в плейлист (выберите его в popup ouWave)'
+                }
+                aria-label="Добавить в плейлист"
+                disabled={!props.track}
+                onClick={props.onAddToPlaylist}
+              >
+                {props.addedToPlaylist ? (
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                ) : (
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="8" y1="6" x2="21" y2="6" />
+                    <line x1="8" y1="12" x2="15" y2="12" />
+                    <line x1="8" y1="18" x2="15" y2="18" />
+                    <line x1="3" y1="6" x2="3.01" y2="6" />
+                    <line x1="3" y1="12" x2="3.01" y2="12" />
+                    <line x1="3" y1="18" x2="3.01" y2="18" />
+                    <line x1="19" y1="14" x2="19" y2="20" />
+                    <line x1="16" y1="17" x2="22" y2="17" />
+                  </svg>
+                )}
+              </button>
+            )}
 
             {props.hasLyrics && props.onOpenLyrics && (
               <button
