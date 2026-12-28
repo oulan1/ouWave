@@ -6,7 +6,7 @@
 
 **Нативная «Моя волна», 10-полосный эквалайзер, режим оптимизации ОЗУ и полный русификатор для SoundCloud**
 
-[![Version](https://img.shields.io/badge/version-1.1.2-8B5CF6?style=flat-square)](https://github.com/oulan1/ouWave/releases)
+[![Version](https://img.shields.io/badge/version-1.1.3-8B5CF6?style=flat-square)](https://github.com/oulan1/ouWave/releases)
 [![Manifest V3](https://img.shields.io/badge/Manifest-V3-6D28D9?style=flat-square)](https://developer.chrome.com/docs/extensions/mv3/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square)](https://www.typescriptlang.org/)
 [![Browsers](https://img.shields.io/badge/Chrome%20%7C%20Edge%20%7C%20Brave%20%7C%20Opera-supported-A855F7?style=flat-square)](https://github.com/oulan1/ouWave/releases/latest)
@@ -72,11 +72,18 @@
 5. Нажмите **«Загрузить распакованное расширение»** и выберите папку с `manifest.json`.
 6. Откройте [SoundCloud](https://soundcloud.com/discover) — «Моя волна» появится вверху ленты, а эквалайзер — вверху `/settings`.
 
-### 2. Обновление в пару кликов
-1. Когда выйдет новая версия, нажмите фиолетовую кнопку **«Обновить до vX.Y.Z»** в самом верху popup.
-2. Расширение автоматически скачает `ouWave-update.zip` и откроет вкладку `chrome://extensions`.
-3. Распакуйте содержимое архива поверх вашей постоянной папки с заменой файлов.
-4. Нажмите значок **«Обновить» (↻)** на карточке **ouWave**.
+### 2. Обновление одной командой (быстрее всего!)
+Нажмите **«Обновить»** (или ссылку **«Обновление»** внизу popup), скопируйте команду и вставьте в PowerShell (`Win+X → Терминал`):
+```powershell
+irm https://raw.githubusercontent.com/oulan1/ouWave/main/scripts/update.ps1 | iex
+```
+Для macOS / Linux:
+```bash
+curl -fsSL https://raw.githubusercontent.com/oulan1/ouWave/main/scripts/update.sh | bash
+```
+Скрипт сам найдёт папку `ouWave`, скачает последний релиз и заменит файлы — останется нажать **↻** на карточке **ouWave** в `chrome://extensions`.
+
+Или вручную: в карточке обновления нажмите **«Скачать .zip вручную»**, распакуйте поверх вашей папки и нажмите **↻**.
 
 ### 3. Сборка из исходников
 ```bash

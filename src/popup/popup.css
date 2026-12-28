@@ -412,3 +412,63 @@ body {
   background: rgba(255, 85, 0, 0.16);
   color: var(--sc-orange);
 }
+
+.pp-update-card {
+  border-color: rgba(168, 85, 247, 0.45);
+  background: #1a1626;
+  gap: 7px;
+}
+
+.pp-cmd-box {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pp-cmd-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: #0e0e14;
+  color: #e9d5ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  outline: none;
+  user-select: all;
+}
+
+.pp-copy-btn {
+  border-color: rgba(168, 85, 247, 0.55);
+  color: #e9d5ff;
+}
+
+.pp-steps {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 11px;
+  color: var(--text-sec);
+  line-height: 1.45;
+}
+
+.pp-steps code {
+  color: #e9d5ff;
+  font-size: 10px;
+}
+
+.pp-link-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: var(--purple-1);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pp-link-btn:hover {
+  text-decoration: underline;
+}

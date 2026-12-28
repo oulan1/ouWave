@@ -103,9 +103,16 @@ export class BottomPlayerSync {
     const style = document.createElement('style');
     style.id = 'ouwave-bottom-sync-style';
     style.textContent = `
-      .playControls[data-ouwave-wave-bar='true'] .playbackSoundBadge:not(.ouwave-badge),
-      .playControls[data-ouwave-wave-bar='true'] .playbackTimeline:not(.ouwave-timeline) {
+      .playControls[data-ouwave-wave-bar='true'] .playControls__soundBadge > :not(.ouwave-badge),
+      .playControls[data-ouwave-wave-bar='true'] .playControls__timeline > :not(.ouwave-timeline) {
         display: none !important;
+      }
+      .playControls[data-ouwave-wave-bar='true'] .playControls__timeline {
+        display: flex !important;
+        align-items: center !important;
+        flex: 1 1 auto !important;
+        min-width: 180px !important;
+        visibility: visible !important;
       }
       .ouwave-badge {
         display: flex;
@@ -314,7 +321,7 @@ export class BottomPlayerSync {
     if (!slot) return null;
     if (!this.waveTimelineEl) {
       const el = document.createElement('div');
-      el.className = 'playbackTimeline ouwave-timeline';
+      el.className = 'ouwave-timeline';
       el.innerHTML = `
         <span class="ouwave-tl-time passed">0:00</span>
         <div class="ouwave-tl-bar-wrap" role="slider" aria-label="Перемотка">

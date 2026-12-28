@@ -16,6 +16,8 @@ import type {
 type TabId = 'genres' | 'artists' | 'mute';
 
 const REPO_URL = 'https://github.com/oulan1/ouWave';
+const WIN_UPDATE_CMD =
+  'irm https://raw.githubusercontent.com/oulan1/ouWave/main/scripts/update.ps1 | iex';
 
 function formatMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
@@ -71,6 +73,8 @@ export function App() {
   const [memStats, setMemStats] = useState<MemoryStats | null>(null);
   const [trimStatus, setTrimStatus] = useState<string | null>(null);
   const [resetStatus, setResetStatus] = useState<string | null>(null);
+  const [showUpdateGuide, setShowUpdateGuide] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>('genres');
   const [dashboard, setDashboard] = useState<WaveDashboardData>({
     genresTop: [],
@@ -158,7 +162,22 @@ export function App() {
   };
 
   const handlePerformUpdate = () => {
+    setShowUpdateGuide(true);
+    void handleCopyUpdateCmd();
+  };
+
+  const handleDownloadZip = () => {
     chrome.runtime.sendMessage({ type: 'PERFORM_UPDATE' }).catch(() => {});
+  };
+
+  const handleCopyUpdateCmd = async () => {
+    try {
+      await navigator.clipboard.writeText(WIN_UPDATE_CMD);
+      setCopiedCmd(true);
+      window.setTimeout(() => setCopiedCmd(false), 2600);
+    } catch {
+      // Fallback: keep command selectable in the input box
+    }
   };
 
   const handleUnmute = async (artistId: number) => {
@@ -197,6 +216,42 @@ export function App() {
           </svg>
           <span>Обновить до v{updateCache!.latestVersion}</span>
         </button>
+      )}
+
+      {showUpdateGuide && (
+        <section class="pp-card pp-update-card">
+          <div class="pp-row" style="gap:6px;">
+            <span class="pp-label" style="font-size:12px;">Обновление одной командой</span>
+            <button
+              type="button"
+              class="pp-small-btn"
+              style="height:22px;font-size:10.5px;"
+              onClick={() => setShowUpdateGuide(false)}
+            >
+              Скрыть
+            </button>
+          </div>
+          <div class="pp-cmd-box">
+            <input
+              type="text"
+              class="pp-cmd-input"
+              readOnly
+              value={WIN_UPDATE_CMD}
+              onFocus={(e) => (e.target as HTMLInputElement).select()}
+            />
+            <button type="button" class="pp-small-btn pp-copy-btn" onClick={() => void handleCopyUpdateCmd()}>
+              {copiedCmd ? 'Скопировано!' : 'Копировать'}
+            </button>
+          </div>
+          <ol class="pp-steps">
+            <li>Нажмите <b>«Копировать»</b> выше</li>
+            <li>Откройте терминал (<b>Win+X → Терминал</b>), вставьте и Enter</li>
+            <li>В <code>chrome://extensions</code> нажмите <b>↻</b> на <b>ouWave</b></li>
+          </ol>
+          <button type="button" class="pp-small-btn" onClick={handleDownloadZip}>
+            Или скачать .zip вручную
+          </button>
+        </section>
       )}
 
       {/* Header with purple logo */}
@@ -386,6 +441,13 @@ export function App() {
 
         <div class="pp-version-row">
           <span>v{version}</span>
+          <button
+            type="button"
+            class="pp-link-btn"
+            onClick={() => setShowUpdateGuide((v) => !v)}
+          >
+            Обновление
+          </button>
           <a href={REPO_URL} target="_blank" rel="noreferrer">
             GitHub: oulan1/ouWave
           </a>
