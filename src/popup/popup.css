@@ -95,6 +95,30 @@ body {
   transform: translateY(-1px);
 }
 
+.pp-open-sc-btn {
+  width: 100%;
+  border: none;
+  border-radius: 8px;
+  padding: 10px 14px;
+  background: linear-gradient(135deg, #ff6a1f, #ff5500);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 4px 16px rgba(255, 85, 0, 0.32);
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+.pp-open-sc-btn:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
 /* Cards */
 .pp-card {
   background: var(--surface);

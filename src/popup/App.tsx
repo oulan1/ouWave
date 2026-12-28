@@ -76,6 +76,7 @@ export function App() {
   const [showTopGuide, setShowTopGuide] = useState(false);
   const [showBottomGuide, setShowBottomGuide] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [scOpen, setScOpen] = useState<boolean | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('genres');
   const [dashboard, setDashboard] = useState<WaveDashboardData>({
     genresTop: [],
@@ -128,9 +129,22 @@ export function App() {
         // Ignore
       }
 
+      // Check whether any SoundCloud tab is currently open
+      try {
+        const tabs = await chrome.tabs.query({ url: 'https://soundcloud.com/*' });
+        setScOpen(tabs.length > 0);
+      } catch {
+        setScOpen(false);
+      }
+
       await Promise.all([refreshMemory(), refreshDashboard()]);
     })();
   }, []);
+
+  const handleOpenSoundCloud = () => {
+    chrome.tabs.create({ url: 'https://soundcloud.com/discover' }).catch(() => {});
+    window.close();
+  };
 
   const handleToggleLocalizer = async (next: boolean) => {
     setLocalizerOn(next);
@@ -269,6 +283,16 @@ export function App() {
           </div>
         </div>
       </header>
+
+      {/* Open SoundCloud CTA when no SC tab is open */}
+      {scOpen === false && (
+        <button type="button" class="pp-open-sc-btn" onClick={handleOpenSoundCloud}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M8 5v14l11-7z" />
+          </svg>
+          <span>Открыть SoundCloud</span>
+        </button>
+      )}
 
       {/* Quick toggles */}
       <section class="pp-card">
