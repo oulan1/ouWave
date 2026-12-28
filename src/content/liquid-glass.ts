@@ -202,13 +202,9 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
       --ow-lg-top-spec: rgba(255, 255, 255, ${topSpecAlpha.toFixed(3)});
     }
 
-    /* Main navigation bar & bottom player bar */
+    /* Main navigation bar & bottom player bar — single full-width glass layer, NO inner side borders! */
     body header.header,
-    body .header,
-    body .header__inner,
-    body .playControls,
-    body .playControls__bg,
-    body .playControls__inner {
+    body .header {
       background: linear-gradient(
         180deg,
         rgba(255, 255, 255, ${(isLight ? 0.25 : 0.09 * (0.4 + k * 0.6)).toFixed(3)}) 0%,
@@ -217,6 +213,35 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
       backdrop-filter: ${backdropSimple} !important;
       -webkit-backdrop-filter: ${backdropSimple} !important;
       box-shadow: ${insetRim}, 0 8px 28px rgba(0, 0, 0, ${(0.16 + params.shadowAlpha * 0.85).toFixed(3)}) !important;
+      border-left: none !important;
+      border-right: none !important;
+    }
+
+    body .header__inner,
+    body .playControls,
+    body .playControls__inner,
+    body .playControls__elements,
+    body .playControls__soundBadge {
+      background: transparent !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      box-shadow: none !important;
+      border: none !important;
+    }
+
+    body .playControls__bg {
+      background: linear-gradient(
+        180deg,
+        rgba(255, 255, 255, ${(isLight ? 0.24 : 0.08 * (0.4 + k * 0.6)).toFixed(3)}) 0%,
+        rgba(${bgRgb}, ${bgAlpha.toFixed(3)}) 100%
+      ) !important;
+      backdrop-filter: ${backdropSimple} !important;
+      -webkit-backdrop-filter: ${backdropSimple} !important;
+      border-top: 1px solid rgba(255, 255, 255, ${(rimAlpha * 0.72).toFixed(3)}) !important;
+      border-left: none !important;
+      border-right: none !important;
+      border-bottom: none !important;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, ${topSpecAlpha.toFixed(3)}), 0 -8px 28px rgba(0, 0, 0, ${(0.18 + params.shadowAlpha * 0.75).toFixed(3)}) !important;
     }
 
     /* Glass search input */
@@ -229,11 +254,31 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
       -webkit-backdrop-filter: ${backdropBtn} !important;
     }
 
-    /* Floating menus, popups, modals, queue panel & volume popover */
-    body .dropdownMenu,
-    body .dropdownContent,
+    /* Frameless floating button menus ("Добавить в очередь" / "Добавить в плейлист") — no ugly black box behind pills! */
+    body .moreActions,
+    body .dropdownContent:has(.moreActions),
+    body .dropdownMenu:has(.moreActions),
+    body .dropdownContent:has(> .sc-button),
+    body .dropdownMenu:has(> .dropdownContent > .sc-button),
+    body .g-popup:has(.moreActions) {
+      background: transparent !important;
+      background-color: transparent !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      border: none !important;
+      box-shadow: none !important;
+      padding: 4px !important;
+      overflow: visible !important;
+    }
+
+    body .moreActions {
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 6px !important;
+    }
+
+    /* Non-button floating menus, modals, queue panel & expanded volume popover */
     body .headerMenu,
-    body .g-popup,
     body .modal__modal,
     body .queue,
     body .queue__panel,
@@ -244,6 +289,23 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
       -webkit-backdrop-filter: ${backdrop} !important;
       border: 1px solid rgba(255, 255, 255, ${(rimAlpha * 0.9).toFixed(3)}) !important;
       box-shadow: ${insetRim}, ${shadow} !important;
+    }
+
+    body .dropdownMenu:not(:has(.moreActions)):not(:has(.sc-button)),
+    body .dropdownContent:not(:has(.moreActions)):not(:has(.sc-button)),
+    body .g-popup:not(:has(.moreActions)):not(:has(.dropdownMenu)) {
+      background: rgba(${bgRgb}, ${Math.min(0.68, bgAlpha + 0.08).toFixed(3)}) !important;
+      backdrop-filter: ${backdrop} !important;
+      -webkit-backdrop-filter: ${backdrop} !important;
+      border: 1px solid rgba(255, 255, 255, ${(rimAlpha * 0.9).toFixed(3)}) !important;
+      box-shadow: ${insetRim}, ${shadow} !important;
+    }
+
+    /* Keep resting volume wrapper clean & invisible */
+    body .playControls .volume__sliderWrapper {
+      background: transparent !important;
+      border: none !important;
+      box-shadow: none !important;
     }
 
     /* Content cards, sidebar modules & track-page panels */
@@ -270,15 +332,9 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
       padding: 12px 14px;
     }
 
-    /* Volumetric 3D liquid-glass buttons across SoundCloud */
+    /* Volumetric 3D liquid-glass buttons across SoundCloud (normal buttons, outside bottom bar) */
     body .sc-button:not(.sc-button-cta):not(.playControl):not(.sc-button-nostyle):not([class*='ouwave-']),
-    body .sc-button-secondary:not([class*='ouwave-']),
-    body .playControls .skipControl,
-    body .playControls .shuffleControl,
-    body .playControls .repeatControl,
-    body .playControls .playbackSoundBadge__actions button,
-    body .playControls .playbackSoundBadge__showQueue,
-    body .playControls .volume__button {
+    body .sc-button-secondary:not([class*='ouwave-']) {
       background: ${btnGlassBg} !important;
       border: 1px solid rgba(255, 255, 255, ${(rimAlpha * 0.85).toFixed(3)}) !important;
       box-shadow: ${btnShadow} !important;
@@ -286,6 +342,60 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
       -webkit-backdrop-filter: ${backdropBtn} !important;
       border-radius: 9999px !important;
       transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, filter 0.14s ease !important;
+    }
+
+    /* Crisp, properly centered circular glass buttons inside the bottom player bar */
+    body .playControls .skipControl,
+    body .playControls .shuffleControl,
+    body .playControls .repeatControl,
+    body .playControls .playbackSoundBadge__actions button,
+    body .playControls .playbackSoundBadge__showQueue,
+    body .playControls .volume__button {
+      width: 30px !important;
+      min-width: 30px !important;
+      max-width: 30px !important;
+      height: 30px !important;
+      min-height: 30px !important;
+      max-height: 30px !important;
+      padding: 0 !important;
+      margin: 0 3px !important;
+      align-self: center !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      flex: 0 0 30px !important;
+      background: ${btnGlassBg} !important;
+      background-position: center !important;
+      background-repeat: no-repeat !important;
+      border: 1px solid rgba(255, 255, 255, ${(rimAlpha * 0.82).toFixed(3)}) !important;
+      box-shadow: ${btnShadow} !important;
+      backdrop-filter: ${backdropBtn} !important;
+      -webkit-backdrop-filter: ${backdropBtn} !important;
+      border-radius: 9999px !important;
+      overflow: hidden !important;
+      box-sizing: border-box !important;
+      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, filter 0.14s ease !important;
+    }
+
+    body .playControls .skipControl::before,
+    body .playControls .shuffleControl::before,
+    body .playControls .repeatControl::before,
+    body .playControls .playbackSoundBadge__showQueue::before,
+    body .playControls .volume__button::before {
+      margin: 0 !important;
+      background-position: center !important;
+    }
+
+    body .playControls .skipControl svg,
+    body .playControls .shuffleControl svg,
+    body .playControls .repeatControl svg,
+    body .playControls .playbackSoundBadge__actions button svg,
+    body .playControls .playbackSoundBadge__showQueue svg,
+    body .playControls .volume__button svg {
+      width: 15px !important;
+      height: 15px !important;
+      margin: 0 !important;
+      display: block !important;
     }
 
     body .sc-button:not(.sc-button-cta):not(.playControl):not(.sc-button-nostyle):not([class*='ouwave-']):hover,
