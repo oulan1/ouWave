@@ -579,6 +579,7 @@ export async function getListeningStatsSummary(now = Date.now()): Promise<Listen
 
 export interface TasteBaseline {
   updatedAt: number;
+  hasReposts?: boolean;
   likedTrackIds: number[];
   seedTrackIds: number[];
   artists: { key: string; label: string; weight: number }[];

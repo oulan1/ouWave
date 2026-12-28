@@ -25,6 +25,8 @@ describe('localizer and pluralization', () => {
         <span id="sec">Security</span>
         <span id="theme">Change theme</span>
         <span id="revoke">Revoke access</span>
+        <div id="footer-lang">Language: <a id="footer-lang-val">English (US)</a></div>
+        <div id="footer-lang-single">Language: English (US)</div>
         <select><option id="opt-month">September</option><option id="opt-custom">UserTrackName</option></select>
       </div>
     `;
@@ -35,9 +37,13 @@ describe('localizer and pluralization', () => {
     expect(document.getElementById('sec')?.textContent).toBe('Безопасность');
     expect(document.getElementById('theme')?.textContent).toBe('Сменить тему');
     expect(document.getElementById('revoke')?.textContent).toBe('Отозвать доступ');
+    expect(document.getElementById('footer-lang')?.textContent).toBe('Язык: Русский');
+    expect(document.getElementById('footer-lang-single')?.textContent).toBe('Язык: Русский');
     expect(document.getElementById('opt-month')?.textContent).toBe('Сентябрь');
     expect(document.getElementById('opt-custom')?.textContent).toBe('UserTrackName');
     loc.setEnabled(false);
+    expect(document.getElementById('footer-lang')?.textContent).toBe('Language: English (US)');
+    expect(document.getElementById('footer-lang-single')?.textContent).toBe('Language: English (US)');
     expect(document.getElementById('opt-month')?.textContent).toBe('September');
   });
 

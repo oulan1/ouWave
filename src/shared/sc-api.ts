@@ -85,6 +85,7 @@ interface ScPlaylistLike {
 export interface UserTasteTracks {
   likedTracks: ScTrack[];
   playlistTracks: ScTrack[];
+  repostedTracks: ScTrack[];
   allTracks: ScTrack[];
   likedTrackIds: number[];
   seedTrackIds: number[];
@@ -206,22 +207,54 @@ export async function fetchUserPlaylists(
     .filter((p): p is ScPlaylistLike => Boolean(p && Array.isArray(p.tracks)));
 }
 
+export async function fetchUserReposts(
+  session: SessionInfo,
+  limit = 100,
+  signal?: AbortSignal,
+): Promise<{ tracks: ScTrack[]; playlists: ScPlaylistLike[] }> {
+  const userId = session.currentUser?.id;
+  if (!userId || !session.clientId) return { tracks: [], playlists: [] };
+  const data = await fetchJson<{ collection?: { track?: ScTrack; playlist?: ScPlaylistLike }[] }>(
+    `${API_BASE}/stream/users/${userId}/reposts?limit=${Math.min(limit, 200)}`,
+    session,
+    signal,
+  );
+  const tracks: ScTrack[] = [];
+  const playlists: ScPlaylistLike[] = [];
+  for (const item of data?.collection ?? []) {
+    if (item.track && item.track.id) {
+      tracks.push(item.track);
+    } else if (item.playlist && Array.isArray(item.playlist.tracks)) {
+      playlists.push(item.playlist);
+    }
+  }
+  return { tracks, playlists };
+}
+
 export async function fetchUserTasteTracks(
   session: SessionInfo,
   signal?: AbortSignal,
 ): Promise<UserTasteTracks> {
   const userId = session.currentUser?.id;
   if (!userId || !session.oauthToken) {
-    return { likedTracks: [], playlistTracks: [], allTracks: [], likedTrackIds: [], seedTrackIds: [] };
+    return {
+      likedTracks: [],
+      playlistTracks: [],
+      repostedTracks: [],
+      allTracks: [],
+      likedTrackIds: [],
+      seedTrackIds: [],
+    };
   }
 
-  const [likesData, playlists] = await Promise.all([
+  const [likesData, playlists, reposts] = await Promise.all([
     fetchJson<{ collection?: { track?: ScTrack; playlist?: ScPlaylistLike }[] }>(
       `${API_BASE}/users/${userId}/likes?limit=150`,
       session,
       signal,
     ),
     fetchUserPlaylists(session, 25, signal),
+    fetchUserReposts(session, 100, signal),
   ]);
 
   const likedTracks: ScTrack[] = [];
@@ -239,11 +272,19 @@ export async function fetchUserTasteTracks(
     }
   }
 
+  const repostedTracks: ScTrack[] = [];
+  for (const t of reposts.tracks) {
+    if (!seenIds.has(t.id)) {
+      seenIds.add(t.id);
+      repostedTracks.push(t);
+    }
+  }
+
   const playlistTracks: ScTrack[] = [];
   const missingPlaylistIds: number[] = [];
   const playlistSeen = new Set<number>();
 
-  for (const pl of [...playlists, ...likedPlaylists]) {
+  for (const pl of [...playlists, ...likedPlaylists, ...reposts.playlists]) {
     for (const entry of pl.tracks ?? []) {
       const id = entry?.id;
       if (!id || seenIds.has(id) || playlistSeen.has(id)) continue;
@@ -266,12 +307,20 @@ export async function fetchUserTasteTracks(
     }
   }
 
-  const allTracks = [...likedTracks, ...playlistTracks];
-  const seedTrackIds = [...new Set([...likedTrackIds, ...playlistTracks.map((t) => t.id), ...missingPlaylistIds])].slice(0, 250);
+  const allTracks = [...likedTracks, ...repostedTracks, ...playlistTracks];
+  const seedTrackIds = [
+    ...new Set([
+      ...likedTrackIds,
+      ...repostedTracks.map((t) => t.id),
+      ...playlistTracks.map((t) => t.id),
+      ...missingPlaylistIds,
+    ]),
+  ].slice(0, 300);
 
   return {
     likedTracks,
     playlistTracks,
+    repostedTracks,
     allTracks,
     likedTrackIds: likedTrackIds.slice(0, 200),
     seedTrackIds,

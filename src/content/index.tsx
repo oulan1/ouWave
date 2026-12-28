@@ -696,7 +696,7 @@ class OuWaveContentApp {
       this.coldStartDone = false;
       this.currentLiked = false;
       await this.maybeSeedColdStart(true);
-      this.showStatus('Волна сброшена — лайки и плейлисты сохранены', 4000);
+      this.showStatus('Волна сброшена — лайки, плейлисты и репосты сохранены', 4000);
       this.renderWave();
       await this.rebuildQueue();
       return { ok: true };
@@ -727,7 +727,9 @@ class OuWaveContentApp {
 
       const alreadySeeded = await getSetting<boolean>('cold_start_seeded', false);
       const baselineFresh =
-        existingBaseline && Date.now() - existingBaseline.updatedAt < 24 * 60 * 60 * 1000;
+        existingBaseline &&
+        existingBaseline.hasReposts &&
+        Date.now() - existingBaseline.updatedAt < 24 * 60 * 60 * 1000;
 
       if (!forceRefresh && alreadySeeded && baselineFresh) {
         this.coldStartDone = true;
@@ -760,8 +762,9 @@ class OuWaveContentApp {
       };
 
       const likedSet = new Set(taste.likedTrackIds);
+      const repostedSet = new Set(taste.repostedTracks.map((t) => t.id));
       for (const track of taste.allTracks) {
-        const mult = likedSet.has(track.id) ? 1.0 : 0.85;
+        const mult = likedSet.has(track.id) ? 1.0 : repostedSet.has(track.id) ? 0.9 : 0.85;
         const genre = normalizeGenre(track.genre, track.tag_list);
         addCap(
           artistMap,
@@ -780,6 +783,7 @@ class OuWaveContentApp {
 
       const baseline: TasteBaseline = {
         updatedAt: Date.now(),
+        hasReposts: true,
         likedTrackIds: taste.likedTrackIds,
         seedTrackIds: taste.seedTrackIds,
         artists: [...artistMap.entries()].map(([key, v]) => ({ key, label: v.label, weight: v.weight })),
