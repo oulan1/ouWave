@@ -67,10 +67,12 @@ import {
 } from '../shared/scoring';
 import { loadOrBuildSmartMix } from '../shared/smart-mixes';
 import {
+  DEFAULT_LIQUID_GLASS_CONFIG,
   getStorageValues,
+  sanitizeLiquidGlassConfig,
   setCrossfadeSeconds,
   setEqualizerSettings,
-  setLiquidGlassIntensity,
+  setLiquidGlassConfig,
   setOledEnabled,
   setSnowEnabled,
 } from '../shared/storage';
@@ -79,6 +81,7 @@ import {
   DEFAULT_WAVE_FILTERS,
   STORAGE_KEYS,
   type EqualizerSettings,
+  type LiquidGlassConfig,
   type MemoryStats,
   type NativeEqStatus,
   type ResolvedTrackStream,
@@ -155,7 +158,7 @@ class OuWaveContentApp {
   private snowEnabled = false;
   private oledEnabled = false;
   private crossfadeSeconds = 0;
-  private liquidGlassIntensity = 0;
+  private liquidGlassConfig: LiquidGlassConfig = { ...DEFAULT_LIQUID_GLASS_CONFIG };
   private crossfadeInProgress = false;
   private sessionContext: SessionContext = createEmptySessionContext();
   private lastSkippedGenre = '';
@@ -270,7 +273,7 @@ class OuWaveContentApp {
           clearArtworkMemoryCache();
           this.sessionHistoryList = [];
           this.historyCursor = -1;
-          this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassIntensity > 0);
+          this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassConfig.intensity > 0);
         })();
       },
       onLoadMix: (id, force) => loadOrBuildSmartMix(id, this.session, force),
@@ -400,13 +403,13 @@ class OuWaveContentApp {
     this.snowEnabled = stored.snowEnabled;
     this.oledEnabled = stored.oledEnabled;
     this.crossfadeSeconds = stored.crossfadeSeconds;
-    this.liquidGlassIntensity = stored.liquidGlassIntensity;
+    this.liquidGlassConfig = stored.liquidGlassConfig;
     this.defaultPlaylistId = stored.defaultPlaylistId;
     this.defaultPlaylistTitle = stored.defaultPlaylistTitle;
     this.domOptimizer.setEnabled(stored.ramOptimizationEnabled);
     this.adBlocker.setEnabled(stored.adBlockEnabled);
     this.oledController.setState(this.oledEnabled, this.theme);
-    this.liquidGlass.setState(this.liquidGlassIntensity, this.theme, this.oledEnabled);
+    this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
     this.snowOverlay.setTheme(this.theme);
     this.snowOverlay.setEnabled(this.snowEnabled);
     this.supporterBadges.start();
@@ -426,12 +429,12 @@ class OuWaveContentApp {
     observeSiteTheme((nextTheme) => {
       this.theme = nextTheme;
       this.oledController.setState(this.oledEnabled, this.theme);
-      this.liquidGlass.setState(this.liquidGlassIntensity, this.theme, this.oledEnabled);
+      this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
       this.snowOverlay.setTheme(this.theme);
       this.renderWave();
       this.renderEq();
       this.renderKaraoke();
-      this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassIntensity > 0);
+      this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassConfig.intensity > 0);
     });
 
     // Listen to MAIN world messages
@@ -461,23 +464,33 @@ class OuWaveContentApp {
       if (changes[STORAGE_KEYS.oledEnabled]) {
         this.oledEnabled = Boolean(changes[STORAGE_KEYS.oledEnabled].newValue);
         this.oledController.setState(this.oledEnabled, this.theme);
-        this.liquidGlass.setState(this.liquidGlassIntensity, this.theme, this.oledEnabled);
+        this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
         this.renderWave();
         this.renderEq();
-        this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassIntensity > 0);
+        this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassConfig.intensity > 0);
       }
       if (changes[STORAGE_KEYS.crossfadeSeconds]) {
         this.crossfadeSeconds = Number(changes[STORAGE_KEYS.crossfadeSeconds].newValue) || 0;
         this.player?.setCrossfadeSeconds(this.crossfadeSeconds);
         this.renderEq();
       }
-      if (changes[STORAGE_KEYS.liquidGlassIntensity]) {
-        this.liquidGlassIntensity = Number(changes[STORAGE_KEYS.liquidGlassIntensity].newValue) || 0;
-        this.liquidGlass.setState(this.liquidGlassIntensity, this.theme, this.oledEnabled);
+      if (changes[STORAGE_KEYS.liquidGlassConfig]?.newValue || changes[STORAGE_KEYS.liquidGlassIntensity]) {
+        this.liquidGlassConfig = sanitizeLiquidGlassConfig(
+          (changes[STORAGE_KEYS.liquidGlassConfig]?.newValue as Partial<LiquidGlassConfig> | undefined) ??
+            this.liquidGlassConfig,
+          Number(changes[STORAGE_KEYS.liquidGlassIntensity]?.newValue ?? this.liquidGlassConfig.intensity),
+        );
+        this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
         this.renderWave();
         this.renderEq();
         this.renderKaraoke();
-        this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassIntensity > 0);
+        this.historyTab.sync(
+          this.sessionHistoryList,
+          this.theme,
+          this.siteFontFamily,
+          this.oledEnabled,
+          this.liquidGlassConfig.intensity > 0,
+        );
       }
       if (changes[STORAGE_KEYS.defaultPlaylistId] || changes[STORAGE_KEYS.defaultPlaylistTitle]) {
         if (changes[STORAGE_KEYS.defaultPlaylistId]) {
@@ -1213,7 +1226,7 @@ class OuWaveContentApp {
           notifyArtworkEvicted(evictedIds);
         }
         this.sessionHistoryList = [histItem, ...this.sessionHistoryList].slice(0, 200);
-        this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassIntensity > 0);
+        this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassConfig.intensity > 0);
       }
     }
 
@@ -1998,7 +2011,7 @@ class OuWaveContentApp {
             : this.nativePlaying ||
               Boolean(document.querySelector('.playControls .playControl.playing'))
         }
-        liquidGlassIntensity={this.liquidGlassIntensity}
+        liquidGlassIntensity={this.liquidGlassConfig.intensity}
         onTogglePlay={() => {
           if (isWave) void this.handleTogglePlay();
           else document.querySelector<HTMLButtonElement>('.playControls .playControl')?.click();
@@ -2044,7 +2057,7 @@ class OuWaveContentApp {
       this.unmountEq();
     }
 
-    this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassIntensity > 0);
+    this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassConfig.intensity > 0);
     this.syncBottomBar();
     void this.probeTrackPageLyrics();
     void this.probeBottomPlayerLyrics();
@@ -2163,7 +2176,7 @@ class OuWaveContentApp {
         hasLyrics={Boolean(this.waveLyrics)}
         tasteOnlyMode={this.tasteOnlyMode}
         oledEnabled={this.oledEnabled}
-        liquidGlassIntensity={this.liquidGlassIntensity}
+        liquidGlassIntensity={this.liquidGlassConfig.intensity}
         defaultPlaylistTitle={this.defaultPlaylistTitle}
         addedToPlaylist={Boolean(this.currentTrack && this.addedPlaylistTrackId === this.currentTrack.id)}
         getAudioBands={() =>
@@ -2203,15 +2216,15 @@ class OuWaveContentApp {
         oledEnabled={this.oledEnabled}
         snowEnabled={this.snowEnabled}
         crossfadeSeconds={this.crossfadeSeconds}
-        liquidGlassIntensity={this.liquidGlassIntensity}
+        liquidGlassConfig={this.liquidGlassConfig}
         onChange={(next) => void this.handleEqChange(next)}
         onToggleOled={(enabled) => {
           this.oledEnabled = enabled;
           this.oledController.setState(enabled, this.theme);
-          this.liquidGlass.setState(this.liquidGlassIntensity, this.theme, this.oledEnabled);
+          this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
           this.renderWave();
           this.renderEq();
-          this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassIntensity > 0);
+          this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassConfig.intensity > 0);
           void setOledEnabled(enabled);
         }}
         onToggleSnow={(enabled) => {
@@ -2226,14 +2239,14 @@ class OuWaveContentApp {
           this.renderEq();
           void setCrossfadeSeconds(seconds);
         }}
-        onChangeLiquidGlass={(intensity) => {
-          this.liquidGlassIntensity = intensity;
-          this.liquidGlass.setState(intensity, this.theme, this.oledEnabled);
+        onChangeLiquidGlassConfig={(next) => {
+          this.liquidGlassConfig = sanitizeLiquidGlassConfig(next, next.intensity);
+          this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
           this.renderWave();
           this.renderEq();
           this.renderKaraoke();
-          this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, intensity > 0);
-          void setLiquidGlassIntensity(intensity);
+          this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassConfig.intensity > 0);
+          void setLiquidGlassConfig(this.liquidGlassConfig);
         }}
       />,
       this.eqMountRoot,

@@ -1,3 +1,5 @@
+import { DEFAULT_LIQUID_GLASS_CONFIG } from '../shared/storage';
+import type { LiquidGlassConfig } from '../shared/types';
 import type { SiteTheme } from './theme';
 
 const SVG_ID = 'ouwave-lg-svg';
@@ -13,6 +15,9 @@ export interface LiquidGlassParams {
   brightness: number;
   fresnel: number;
   edgeHL: number;
+  topSpecular: number;
+  opacity: number;
+  cornerRadius: number;
   shadowAlpha: number;
   displacementScale: number;
 }
@@ -33,21 +38,51 @@ export function bevelHeight(d: number, zR: number): number {
   return Math.sqrt(d * (2 * zR - d));
 }
 
-/** Maps a single 0..100 slider to all shader uniforms from ybouane/liquidglass defaults. */
-export function computeLiquidGlassParams(rawIntensity: number): LiquidGlassParams {
-  const clamped = Math.max(0, Math.min(100, Number.isFinite(rawIntensity) ? rawIntensity : 0));
-  const k = clamped / 100;
+/**
+ * Computes effective uniforms from either a simple 0..100 scalar OR full LiquidGlassConfig.
+ * Every glow/refraction/blur knob scales down cleanly to exact 0 when turned off.
+ */
+export function computeLiquidGlassParams(
+  input: number | LiquidGlassConfig,
+): LiquidGlassParams {
+  if (typeof input === 'number') {
+    const clamped = Math.max(0, Math.min(100, Number.isFinite(input) ? input : 0));
+    const k = clamped / 100;
+    return {
+      intensity: clamped,
+      refract: k * 0.69,
+      chroma: k * 0.05,
+      blurPx: k === 0 ? 0 : 2 + k * 14,
+      saturate: 1 + k * 0.45,
+      brightness: 1 + k * 0.06,
+      fresnel: k * 1.0,
+      edgeHL: k * 0.55,
+      topSpecular: k * 0.5,
+      opacity: 0.26,
+      cornerRadius: 12,
+      shadowAlpha: k * 0.3,
+      displacementScale: k * 24,
+    };
+  }
+
+  const intensity = Math.max(0, Math.min(100, Number.isFinite(input.intensity) ? input.intensity : 0));
+  const k = intensity / 100;
+  const refract = Math.max(0, input.refraction) * k;
+  const edgeHL = Math.max(0, input.edgeHighlight) * k;
   return {
-    intensity: clamped,
-    refract: k * 0.69,
-    chroma: k * 0.05,
-    blurPx: k === 0 ? 0 : 2 + k * 14,
-    saturate: 1 + k * 0.45,
-    brightness: 1 + k * 0.06,
-    fresnel: k * 1.0,
-    edgeHL: k * 0.55,
-    shadowAlpha: k * 0.3,
-    displacementScale: k * 24,
+    intensity,
+    refract,
+    chroma: Math.max(0, input.chromAberration) * k,
+    blurPx: k === 0 ? 0 : Math.max(0, input.blurPx) * (0.35 + k * 0.65),
+    saturate: 1 + (input.saturation - 1) * k,
+    brightness: 1 + (input.brightness - 1) * k,
+    fresnel: edgeHL,
+    edgeHL,
+    topSpecular: Math.max(0, input.topSpecular) * k,
+    opacity: Math.max(0.05, Math.min(0.9, input.opacity)),
+    cornerRadius: Math.max(4, Math.min(40, input.cornerRadius)),
+    shadowAlpha: Math.max(0, input.shadowOpacity) * k,
+    displacementScale: refract * 35,
   };
 }
 
@@ -55,7 +90,8 @@ export function computeLiquidGlassParams(rawIntensity: number): LiquidGlassParam
  * Generates a 128x128 RGB displacement map encoding ybouane/liquidglass's biconvex dual-surface
  * refraction (ior = 1.5, entry + exit + throughRefr + subtle center pull).
  */
-function buildDisplacementMapDataUrl(refract: number): string {
+function buildDisplacementMapDataUrl(refract: number, cornerRadius: number): string {
+  if (refract <= 0.001) return '';
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -66,7 +102,7 @@ function buildDisplacementMapDataUrl(refract: number): string {
   const img = ctx.createImageData(size, size);
   const data = img.data;
   const half = size / 2;
-  const radius = 28;
+  const radius = Math.max(10, Math.min(54, cornerRadius * 1.4));
   const zR = 24;
   const eps = 2.0;
   const ior = 1.5;
@@ -99,7 +135,7 @@ function buildDisplacementMapDataUrl(refract: number): string {
       const thickness = hC * 2.0;
       const thickNorm = thickness / Math.max(zR * 2.0, 1.0);
       const depth = Math.min(1, inside / zR);
-      const entry = 1 + 1 + thickNorm * 0.5;
+      const entry = 2 + thickNorm * 0.5;
 
       const dx = (gx * refrPow * entry * refract * 30 + (-px / half) * refract * 4 * depth) * 3.0;
       const dy = (gy * refrPow * entry * refract * 30 + (-py / half) * refract * 4 * depth) * 3.0;
@@ -116,12 +152,25 @@ function buildDisplacementMapDataUrl(refract: number): string {
 }
 
 function buildSvgMarkup(dispUrl: string, params: LiquidGlassParams): string {
-  const sG = Math.max(2, params.displacementScale * 1.45);
+  const sG = Math.max(0, params.displacementScale * 1.45);
   const caOffset = params.chroma * 16;
   const sR = sG * (1 + caOffset);
-  const sB = sG * Math.max(0.2, 1 - caOffset);
+  const sB = sG * Math.max(0, 1 - caOffset);
 
-  // Ported RGB chromatic aberration + displacement filter (zero cross-origin canvas tainting)
+  if (sG <= 0.1 || !dispUrl) {
+    return `<defs><filter id="${FILTER_ID}"><feGaussianBlur stdDeviation="${(params.blurPx * 0.18).toFixed(2)}" /></filter></defs>`;
+  }
+
+  if (params.chroma <= 0.002) {
+    return `<defs>
+  <filter id="${FILTER_ID}" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB">
+    <feImage href="${dispUrl}" x="0%" y="0%" width="100%" height="100%" preserveAspectRatio="none" result="dispMap" />
+    <feDisplacementMap in="SourceGraphic" in2="dispMap" scale="${sG.toFixed(2)}" xChannelSelector="R" yChannelSelector="G" result="disp" />
+    <feGaussianBlur in="disp" stdDeviation="${(params.blurPx * 0.18).toFixed(2)}" />
+  </filter>
+</defs>`;
+  }
+
   return `<defs>
   <filter id="${FILTER_ID}" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB">
     <feImage href="${dispUrl}" x="0%" y="0%" width="100%" height="100%" preserveAspectRatio="none" result="dispMap" />
@@ -133,7 +182,7 @@ function buildSvgMarkup(dispUrl: string, params: LiquidGlassParams): string {
     <feColorMatrix in="dispB" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="bOnly" />
     <feBlend in="rOnly" in2="gOnly" mode="screen" result="rg" />
     <feBlend in="rg" in2="bOnly" mode="screen" result="rgb" />
-    <feGaussianBlur in="rgb" stdDeviation="${(params.blurPx * 0.22).toFixed(2)}" />
+    <feGaussianBlur in="rgb" stdDeviation="${(params.blurPx * 0.18).toFixed(2)}" />
   </filter>
 </defs>`;
 }
@@ -142,56 +191,86 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
   const isLight = theme === 'light';
   const k = params.intensity / 100;
 
-  // noticeably more translucent glass surfaces so artwork & feed shine right through
   const bgAlpha = isLight
-    ? Math.max(0.26, 0.56 - k * 0.28)
+    ? Math.min(0.92, params.opacity + 0.14)
     : oled
-      ? Math.max(0.16, 0.42 - k * 0.24)
-      : Math.max(0.18, 0.46 - k * 0.26);
-  const cardAlpha = isLight
-    ? Math.max(0.22, 0.48 - k * 0.24)
-    : oled
-      ? Math.max(0.14, 0.34 - k * 0.18)
-      : Math.max(0.16, 0.38 - k * 0.2);
+      ? Math.max(0.05, params.opacity * 0.85)
+      : params.opacity;
+  const cardAlpha = Math.max(0.04, bgAlpha * 0.82);
   const bgRgb = isLight ? '255, 255, 255' : oled ? '0, 0, 0' : '20, 20, 26';
 
-  const rimAlpha = (isLight ? 0.72 : 0.34) * (0.4 + k * 0.6);
-  const topSpecAlpha = (isLight ? 0.96 : 0.48) * (0.4 + k * 0.6);
-  const bottomShadeAlpha = isLight ? 0.1 : 0.32;
-  const fresAlpha = (isLight ? 0.46 : 0.22) * params.fresnel;
-  const btnAlpha = isLight ? Math.max(0.28, 0.52 - k * 0.2) : Math.max(0.16, 0.34 - k * 0.14);
+  // Edge glow / border / top specular ALL drop strictly to 0 when user slides them to 0!
+  const edge = params.edgeHL;
+  const topSpec = params.topSpecular;
+  const borderAlpha = isLight ? edge * 0.85 : edge * 0.55;
+  const fresAlpha = isLight ? edge * 0.42 : edge * 0.28;
+  const topAlpha = isLight ? topSpec * 0.95 : topSpec * 0.72;
+  const bottomShadeAlpha = isLight ? params.shadowAlpha * 0.25 : params.shadowAlpha * 0.75;
+  const btnAlpha = Math.max(0.05, bgAlpha * 0.9);
+  const radius = Math.round(params.cornerRadius);
 
-  const shadow = `0 12px 36px rgba(0, 0, 0, ${(0.18 + params.shadowAlpha * 1.15).toFixed(3)})`;
-  const insetRim =
-    `inset 0 1px 0 rgba(255, 255, 255, ${topSpecAlpha.toFixed(3)}), ` +
-    `inset 0 -1px 0 rgba(255, 255, 255, ${(rimAlpha * 0.38).toFixed(3)}), ` +
-    `inset 0 0 18px rgba(210, 232, 255, ${fresAlpha.toFixed(3)})`;
+  const shadowParts: string[] = [];
+  if (topAlpha > 0.005) {
+    shadowParts.push(`inset 0 1px 0 rgba(255, 255, 255, ${topAlpha.toFixed(3)})`);
+  }
+  if (edge > 0.005) {
+    shadowParts.push(`inset 0 -1px 0 rgba(255, 255, 255, ${(borderAlpha * 0.45).toFixed(3)})`);
+    shadowParts.push(`inset 0 0 16px rgba(210, 232, 255, ${fresAlpha.toFixed(3)})`);
+  }
+  const insetRim = shadowParts.length > 0 ? shadowParts.join(', ') : 'none';
+  const outerShadow =
+    params.shadowAlpha > 0.005
+      ? `0 12px 34px rgba(0, 0, 0, ${(params.shadowAlpha * 1.15).toFixed(3)})`
+      : 'none';
+  const panelShadow = [insetRim !== 'none' ? insetRim : '', outerShadow !== 'none' ? outerShadow : '']
+    .filter(Boolean)
+    .join(', ') || 'none';
+
   const btnGlassBg = isLight
-    ? `linear-gradient(180deg, rgba(255, 255, 255, ${(btnAlpha + 0.26).toFixed(3)}) 0%, rgba(245, 247, 255, ${btnAlpha.toFixed(3)}) 55%, rgba(255, 255, 255, ${(btnAlpha + 0.14).toFixed(3)}) 100%)`
-    : `linear-gradient(180deg, rgba(255, 255, 255, ${(0.16 + k * 0.1).toFixed(3)}) 0%, rgba(${bgRgb}, ${btnAlpha.toFixed(3)}) 52%, rgba(255, 255, 255, ${(0.07 + k * 0.06).toFixed(3)}) 100%)`;
-  const btnShadow =
-    `inset 0 1.2px 0 rgba(255, 255, 255, ${(topSpecAlpha * 0.95).toFixed(3)}), ` +
-    `inset 0 -2px 5px rgba(0, 0, 0, ${bottomShadeAlpha.toFixed(3)}), ` +
-    `inset 0 0 10px rgba(215, 235, 255, ${(fresAlpha * 0.85).toFixed(3)}), ` +
-    `0 4px 12px rgba(0, 0, 0, ${(0.18 + k * 0.16).toFixed(3)})`;
-  const btnShadowHover =
-    `inset 0 1.5px 0 rgba(255, 255, 255, ${Math.min(1, topSpecAlpha * 1.15).toFixed(3)}), ` +
-    `inset 0 -2px 6px rgba(0, 0, 0, ${bottomShadeAlpha.toFixed(3)}), ` +
-    `inset 0 0 14px rgba(225, 240, 255, ${Math.min(0.6, fresAlpha * 1.2).toFixed(3)}), ` +
-    `0 6px 18px rgba(0, 0, 0, ${(0.24 + k * 0.18).toFixed(3)})`;
+    ? `linear-gradient(180deg, rgba(255, 255, 255, ${Math.min(0.95, btnAlpha + topSpec * 0.35).toFixed(3)}) 0%, rgba(245, 247, 255, ${btnAlpha.toFixed(3)}) 58%, rgba(255, 255, 255, ${Math.min(0.9, btnAlpha + edge * 0.2).toFixed(3)}) 100%)`
+    : `linear-gradient(180deg, rgba(255, 255, 255, ${(topSpec * 0.36).toFixed(3)}) 0%, rgba(${bgRgb}, ${btnAlpha.toFixed(3)}) 54%, rgba(255, 255, 255, ${(edge * 0.16).toFixed(3)}) 100%)`;
+
+  const btnShadowParts: string[] = [];
+  if (topAlpha > 0.005) {
+    btnShadowParts.push(`inset 0 1.2px 0 rgba(255, 255, 255, ${Math.min(1, topAlpha * 1.05).toFixed(3)})`);
+  }
+  if (bottomShadeAlpha > 0.005) {
+    btnShadowParts.push(`inset 0 -2px 5px rgba(0, 0, 0, ${bottomShadeAlpha.toFixed(3)})`);
+  }
+  if (fresAlpha > 0.005) {
+    btnShadowParts.push(`inset 0 0 10px rgba(215, 235, 255, ${(fresAlpha * 0.8).toFixed(3)})`);
+  }
+  if (params.shadowAlpha > 0.005) {
+    btnShadowParts.push(`0 4px 12px rgba(0, 0, 0, ${(params.shadowAlpha * 0.9).toFixed(3)})`);
+  }
+  const btnShadow = btnShadowParts.join(', ') || 'none';
+  const btnShadowHover = btnShadowParts.length > 0
+    ? [
+        topAlpha > 0.005 ? `inset 0 1.5px 0 rgba(255, 255, 255, ${Math.min(1, topAlpha * 1.25).toFixed(3)})` : '',
+        bottomShadeAlpha > 0.005 ? `inset 0 -2px 6px rgba(0, 0, 0, ${bottomShadeAlpha.toFixed(3)})` : '',
+        fresAlpha > 0.005 ? `inset 0 0 14px rgba(225, 240, 255, ${Math.min(0.6, fresAlpha * 1.25).toFixed(3)})` : '',
+        params.shadowAlpha > 0.005 ? `0 6px 18px rgba(0, 0, 0, ${(params.shadowAlpha * 1.15).toFixed(3)})` : '',
+      ].filter(Boolean).join(', ')
+    : 'none';
+
   const btnOrangeBg =
     `linear-gradient(180deg, rgba(255, 130, 56, 0.92) 0%, rgba(255, 85, 0, 0.82) 56%, rgba(215, 62, 0, 0.9) 100%)`;
 
-  const backdrop = `url(#${FILTER_ID}) blur(${params.blurPx.toFixed(1)}px) saturate(${params.saturate.toFixed(2)}) brightness(${params.brightness.toFixed(2)})`;
-  const backdropSimple = `blur(${(params.blurPx * 0.95).toFixed(1)}px) saturate(${params.saturate.toFixed(2)}) brightness(${params.brightness.toFixed(2)})`;
-  const backdropBtn = `blur(${Math.max(4, params.blurPx * 0.72).toFixed(1)}px) saturate(${(params.saturate + 0.15).toFixed(2)}) brightness(${(params.brightness + 0.04).toFixed(2)})`;
+  const hasFilter = params.refract > 0.005;
+  const backdropCore = `blur(${params.blurPx.toFixed(1)}px) saturate(${params.saturate.toFixed(2)}) brightness(${params.brightness.toFixed(2)})`;
+  const backdrop = hasFilter ? `url(#${FILTER_ID}) ${backdropCore}` : backdropCore;
+  const backdropSimple = backdropCore;
+  const backdropBtn = `blur(${Math.max(0, params.blurPx * 0.72).toFixed(1)}px) saturate(${(params.saturate + 0.1 * k).toFixed(2)}) brightness(${(params.brightness + 0.03 * k).toFixed(2)})`;
+  const borderCss = borderAlpha > 0.005
+    ? `1px solid rgba(255, 255, 255, ${borderAlpha.toFixed(3)})`
+    : '1px solid transparent';
 
   return `
     :root {
       --ow-lg-bg: rgba(${bgRgb}, ${bgAlpha.toFixed(3)});
       --ow-lg-card-bg: rgba(${bgRgb}, ${cardAlpha.toFixed(3)});
-      --ow-lg-border: rgba(255, 255, 255, ${(rimAlpha * (isLight ? 0.95 : 0.78)).toFixed(3)});
-      --ow-lg-shadow: ${insetRim}, ${shadow};
+      --ow-lg-border: ${borderAlpha > 0.005 ? `rgba(255, 255, 255, ${borderAlpha.toFixed(3)})` : 'rgba(255, 255, 255, 0.06)'};
+      --ow-lg-shadow: ${panelShadow};
       --ow-lg-backdrop: ${backdrop};
       --ow-lg-backdrop-simple: ${backdropSimple};
       --ow-lg-btn-bg: ${btnGlassBg};
@@ -199,7 +278,8 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
       --ow-lg-btn-shadow: ${btnShadow};
       --ow-lg-btn-shadow-hover: ${btnShadowHover};
       --ow-lg-btn-backdrop: ${backdropBtn};
-      --ow-lg-top-spec: rgba(255, 255, 255, ${topSpecAlpha.toFixed(3)});
+      --ow-lg-radius: ${radius}px;
+      --ow-lg-top-spec: rgba(255, 255, 255, ${topAlpha.toFixed(3)});
     }
 
     /* Main navigation bar & bottom player bar — single full-width glass layer, NO inner side borders! */
@@ -207,12 +287,12 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
     body .header {
       background: linear-gradient(
         180deg,
-        rgba(255, 255, 255, ${(isLight ? 0.25 : 0.09 * (0.4 + k * 0.6)).toFixed(3)}) 0%,
+        rgba(255, 255, 255, ${(isLight ? topSpec * 0.25 : topSpec * 0.12).toFixed(3)}) 0%,
         rgba(${bgRgb}, ${bgAlpha.toFixed(3)}) 100%
       ) !important;
       backdrop-filter: ${backdropSimple} !important;
       -webkit-backdrop-filter: ${backdropSimple} !important;
-      box-shadow: ${insetRim}, 0 8px 28px rgba(0, 0, 0, ${(0.16 + params.shadowAlpha * 0.85).toFixed(3)}) !important;
+      box-shadow: ${panelShadow} !important;
       border-left: none !important;
       border-right: none !important;
     }
@@ -232,29 +312,30 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
     body .playControls__bg {
       background: linear-gradient(
         180deg,
-        rgba(255, 255, 255, ${(isLight ? 0.24 : 0.08 * (0.4 + k * 0.6)).toFixed(3)}) 0%,
+        rgba(255, 255, 255, ${(isLight ? topSpec * 0.22 : topSpec * 0.1).toFixed(3)}) 0%,
         rgba(${bgRgb}, ${bgAlpha.toFixed(3)}) 100%
       ) !important;
       backdrop-filter: ${backdropSimple} !important;
       -webkit-backdrop-filter: ${backdropSimple} !important;
-      border-top: 1px solid rgba(255, 255, 255, ${(rimAlpha * 0.72).toFixed(3)}) !important;
+      border-top: ${borderAlpha > 0.005 ? `1px solid rgba(255, 255, 255, ${(borderAlpha * 0.85).toFixed(3)})` : '1px solid rgba(255,255,255,0.06)'} !important;
       border-left: none !important;
       border-right: none !important;
       border-bottom: none !important;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, ${topSpecAlpha.toFixed(3)}), 0 -8px 28px rgba(0, 0, 0, ${(0.18 + params.shadowAlpha * 0.75).toFixed(3)}) !important;
+      box-shadow: ${topAlpha > 0.005 ? `inset 0 1px 0 rgba(255, 255, 255, ${topAlpha.toFixed(3)}), ` : ''}0 -8px 28px rgba(0, 0, 0, ${(params.shadowAlpha * 0.9).toFixed(3)}) !important;
     }
 
     /* Glass search input */
     body .headerSearch__input,
     body input.headerSearch__input {
-      background: rgba(${bgRgb}, ${Math.max(0.14, cardAlpha - 0.04).toFixed(3)}) !important;
-      border: 1px solid rgba(255, 255, 255, ${(rimAlpha * 0.65).toFixed(3)}) !important;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, ${(topSpecAlpha * 0.45).toFixed(3)}), inset 0 2px 6px rgba(0, 0, 0, 0.22) !important;
+      background: rgba(${bgRgb}, ${Math.max(0.05, cardAlpha).toFixed(3)}) !important;
+      border: ${borderCss} !important;
+      border-radius: ${Math.min(20, radius)}px !important;
+      box-shadow: ${topAlpha > 0.005 ? `inset 0 1px 0 rgba(255, 255, 255, ${(topAlpha * 0.5).toFixed(3)}), ` : ''}inset 0 2px 6px rgba(0, 0, 0, 0.2) !important;
       backdrop-filter: ${backdropBtn} !important;
       -webkit-backdrop-filter: ${backdropBtn} !important;
     }
 
-    /* Frameless floating button menus ("Добавить в очередь" / "Добавить в плейлист") — no ugly black box behind pills! */
+    /* Frameless floating button menus ("Добавить в очередь" / "Добавить в плейлист") */
     body .moreActions,
     body .dropdownContent:has(.moreActions),
     body .dropdownMenu:has(.moreActions),
@@ -283,25 +364,18 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
     body .queue,
     body .queue__panel,
     body .volume.expanded .volume__sliderWrapper,
-    body .volume__sliderWrapper:focus-within {
-      background: rgba(${bgRgb}, ${Math.min(0.68, bgAlpha + 0.08).toFixed(3)}) !important;
-      backdrop-filter: ${backdrop} !important;
-      -webkit-backdrop-filter: ${backdrop} !important;
-      border: 1px solid rgba(255, 255, 255, ${(rimAlpha * 0.9).toFixed(3)}) !important;
-      box-shadow: ${insetRim}, ${shadow} !important;
-    }
-
+    body .volume__sliderWrapper:focus-within,
     body .dropdownMenu:not(:has(.moreActions)):not(:has(.sc-button)),
     body .dropdownContent:not(:has(.moreActions)):not(:has(.sc-button)),
     body .g-popup:not(:has(.moreActions)):not(:has(.dropdownMenu)) {
-      background: rgba(${bgRgb}, ${Math.min(0.68, bgAlpha + 0.08).toFixed(3)}) !important;
+      background: rgba(${bgRgb}, ${Math.min(0.86, bgAlpha + 0.06).toFixed(3)}) !important;
       backdrop-filter: ${backdrop} !important;
       -webkit-backdrop-filter: ${backdrop} !important;
-      border: 1px solid rgba(255, 255, 255, ${(rimAlpha * 0.9).toFixed(3)}) !important;
-      box-shadow: ${insetRim}, ${shadow} !important;
+      border: ${borderCss} !important;
+      border-radius: ${radius}px !important;
+      box-shadow: ${panelShadow} !important;
     }
 
-    /* Keep resting volume wrapper clean & invisible */
     body .playControls .volume__sliderWrapper {
       background: transparent !important;
       border: none !important;
@@ -326,17 +400,17 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
     body .listenEngagement,
     body .commentForm__wrapper,
     body .settingsForm {
-      border: 1px solid rgba(255, 255, 255, ${(rimAlpha * 0.6).toFixed(3)}) !important;
-      border-radius: 10px !important;
-      box-shadow: ${insetRim}, 0 6px 20px rgba(0, 0, 0, ${(0.12 + params.shadowAlpha * 0.6).toFixed(3)}) !important;
+      border: ${borderCss} !important;
+      border-radius: ${radius}px !important;
+      box-shadow: ${panelShadow} !important;
       padding: 12px 14px;
     }
 
-    /* Volumetric 3D liquid-glass buttons across SoundCloud (normal buttons, outside bottom bar) */
+    /* Volumetric 3D liquid-glass buttons */
     body .sc-button:not(.sc-button-cta):not(.playControl):not(.sc-button-nostyle):not([class*='ouwave-']),
     body .sc-button-secondary:not([class*='ouwave-']) {
       background: ${btnGlassBg} !important;
-      border: 1px solid rgba(255, 255, 255, ${(rimAlpha * 0.85).toFixed(3)}) !important;
+      border: ${borderCss} !important;
       box-shadow: ${btnShadow} !important;
       backdrop-filter: ${backdropBtn} !important;
       -webkit-backdrop-filter: ${backdropBtn} !important;
@@ -344,7 +418,7 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
       transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, filter 0.14s ease !important;
     }
 
-    /* Crisp, properly centered circular glass buttons inside the bottom player bar */
+    /* Crisp circular glass buttons inside the bottom player bar */
     body .playControls .skipControl,
     body .playControls .shuffleControl,
     body .playControls .repeatControl,
@@ -367,7 +441,7 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
       background: ${btnGlassBg} !important;
       background-position: center !important;
       background-repeat: no-repeat !important;
-      border: 1px solid rgba(255, 255, 255, ${(rimAlpha * 0.82).toFixed(3)}) !important;
+      border: ${borderCss} !important;
       box-shadow: ${btnShadow} !important;
       backdrop-filter: ${backdropBtn} !important;
       -webkit-backdrop-filter: ${backdropBtn} !important;
@@ -419,18 +493,17 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
       filter: brightness(0.96) !important;
     }
 
-    /* Glossy orange glass accent for primary CTAs & bottom Play circle */
     body .sc-button-cta,
     body .sc-button-orange {
       background: ${btnOrangeBg} !important;
-      border: 1px solid rgba(255, 210, 180, 0.55) !important;
-      box-shadow: inset 0 1.2px 0 rgba(255, 235, 220, 0.65), inset 0 -2px 5px rgba(120, 28, 0, 0.35), 0 6px 18px rgba(255, 85, 0, 0.34) !important;
+      border: 1px solid rgba(255, 210, 180, ${(0.25 + topSpec * 0.45).toFixed(3)}) !important;
+      box-shadow: inset 0 1.2px 0 rgba(255, 235, 220, ${(topSpec * 0.85).toFixed(3)}), inset 0 -2px 5px rgba(120, 28, 0, 0.32), 0 6px 18px rgba(255, 85, 0, 0.32) !important;
       backdrop-filter: ${backdropBtn} !important;
       -webkit-backdrop-filter: ${backdropBtn} !important;
     }
 
     body .playControls .playControl {
-      box-shadow: inset 0 2px 3px rgba(255, 255, 255, 0.85), inset 0 -3px 6px rgba(0, 0, 0, 0.18), 0 6px 18px rgba(0, 0, 0, 0.42) !important;
+      box-shadow: inset 0 2px 3px rgba(255, 255, 255, ${(0.3 + topSpec * 0.6).toFixed(3)}), inset 0 -3px 6px rgba(0, 0, 0, 0.18), 0 6px 18px rgba(0, 0, 0, ${(params.shadowAlpha * 1.1).toFixed(3)}) !important;
     }
   `;
 }
@@ -454,25 +527,15 @@ function getWebiDoc(): Document | null {
  * to Chromium SVG backdrop-filter so live cross-origin SoundCloud images work at 60 FPS with zero tainting.
  */
 export class LiquidGlassController {
-  private intensity = 0;
+  private config: LiquidGlassConfig = { ...DEFAULT_LIQUID_GLASS_CONFIG };
   private theme: SiteTheme = 'dark';
   private oled = false;
   private cachedDispUrl = '';
-  private cachedDispIntensity = -1;
-
+  private cachedDispKey = '';
   private iframeTimer: number | null = null;
 
-  setState(intensity: number, theme: SiteTheme, oled: boolean): void {
-    const nextInt = Math.max(0, Math.min(100, Math.round(intensity)));
-    if (
-      this.intensity === nextInt &&
-      this.theme === theme &&
-      this.oled === oled &&
-      (nextInt === 0 || Boolean(document.getElementById(STYLE_ID)))
-    ) {
-      return;
-    }
-    this.intensity = nextInt;
+  setState(config: LiquidGlassConfig, theme: SiteTheme, oled: boolean): void {
+    this.config = { ...config };
     this.theme = theme;
     this.oled = oled;
     this.apply();
@@ -499,12 +562,11 @@ export class LiquidGlassController {
       style.id = STYLE_ID;
     }
     style.textContent = css;
-    // Always re-append as last style in <head> so Liquid Glass layers cleanly over OLED fills
     (doc.head || doc.documentElement).appendChild(style);
   }
 
   private apply(): void {
-    if (this.intensity <= 0) {
+    if (this.config.intensity <= 0) {
       document.getElementById(SVG_ID)?.remove();
       document.getElementById(STYLE_ID)?.remove();
       const webi = getWebiDoc();
@@ -519,13 +581,14 @@ export class LiquidGlassController {
       return;
     }
 
-    const params = computeLiquidGlassParams(this.intensity);
-    if (!this.cachedDispUrl || Math.abs(this.cachedDispIntensity - this.intensity) >= 3) {
-      this.cachedDispUrl = buildDisplacementMapDataUrl(params.refract);
-      this.cachedDispIntensity = this.intensity;
+    const params = computeLiquidGlassParams(this.config);
+    const dispKey = `${params.refract.toFixed(2)}|${params.cornerRadius}`;
+    if (this.cachedDispKey !== dispKey) {
+      this.cachedDispUrl = buildDisplacementMapDataUrl(params.refract, params.cornerRadius);
+      this.cachedDispKey = dispKey;
     }
 
-    const svgMarkup = this.cachedDispUrl ? buildSvgMarkup(this.cachedDispUrl, params) : undefined;
+    const svgMarkup = buildSvgMarkup(this.cachedDispUrl, params);
     const css = buildPageGlassCss(params, this.theme, this.oled);
     this.applyToDoc(document, css, svgMarkup);
 
@@ -534,15 +597,11 @@ export class LiquidGlassController {
 
     if (this.iframeTimer === null) {
       this.iframeTimer = window.setInterval(() => {
-        if (this.intensity <= 0) return;
+        if (this.config.intensity <= 0) return;
         const doc = getWebiDoc();
         if (doc && !doc.getElementById(STYLE_ID)) {
-          const p = computeLiquidGlassParams(this.intensity);
-          this.applyToDoc(
-            doc,
-            buildPageGlassCss(p, this.theme, this.oled),
-            this.cachedDispUrl ? buildSvgMarkup(this.cachedDispUrl, p) : undefined,
-          );
+          const p = computeLiquidGlassParams(this.config);
+          this.applyToDoc(doc, buildPageGlassCss(p, this.theme, this.oled), buildSvgMarkup(this.cachedDispUrl, p));
         }
       }, 1200);
     }

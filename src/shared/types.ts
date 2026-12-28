@@ -178,6 +178,20 @@ export interface OwnedPlaylistSummary {
   trackCount: number;
 }
 
+export interface LiquidGlassConfig {
+  intensity: number; // 0..100 (0 = completely off)
+  blurPx: number; // 0..32
+  refraction: number; // 0..1.5
+  chromAberration: number; // 0..0.15
+  edgeHighlight: number; // 0..1 (0 = no white edge glow!)
+  topSpecular: number; // 0..1 (0 = no top bright line!)
+  opacity: number; // 0.05..0.9
+  saturation: number; // 0.5..2.2
+  brightness: number; // 0.6..1.4
+  cornerRadius: number; // 4..40
+  shadowOpacity: number; // 0..0.8
+}
+
 export interface ExtensionSettings {
   localizerEnabled: boolean;
   ramOptimizationEnabled: boolean;
@@ -187,6 +201,7 @@ export interface ExtensionSettings {
   oledEnabled: boolean;
   crossfadeSeconds: number;
   liquidGlassIntensity: number;
+  liquidGlassConfig: LiquidGlassConfig;
   defaultPlaylistId: number | null;
   defaultPlaylistTitle: string;
   equalizer: EqualizerSettings;
@@ -202,6 +217,7 @@ export const STORAGE_KEYS = {
   oledEnabled: 'ouwave_oled_enabled',
   crossfadeSeconds: 'ouwave_crossfade_seconds',
   liquidGlassIntensity: 'ouwave_liquid_glass',
+  liquidGlassConfig: 'ouwave_liquid_glass_config',
   defaultPlaylistId: 'ouwave_default_playlist_id',
   defaultPlaylistTitle: 'ouwave_default_playlist_title',
   equalizer: 'ouwave_eq_settings',

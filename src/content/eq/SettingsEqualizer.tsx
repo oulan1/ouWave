@@ -8,8 +8,14 @@ import {
   applyPresetToSettings,
   clampDb,
 } from '../../shared/eq-presets';
-import type { EqualizerPreset, EqualizerSettings, NativeEqStatus } from '../../shared/types';
+import type {
+  EqualizerPreset,
+  EqualizerSettings,
+  LiquidGlassConfig,
+  NativeEqStatus,
+} from '../../shared/types';
 import type { SiteTheme } from '../theme';
+import { LiquidGlassLab } from './LiquidGlassLab';
 
 export interface SettingsEqualizerProps {
   theme: SiteTheme;
@@ -18,12 +24,12 @@ export interface SettingsEqualizerProps {
   oledEnabled: boolean;
   snowEnabled: boolean;
   crossfadeSeconds: number;
-  liquidGlassIntensity: number;
+  liquidGlassConfig: LiquidGlassConfig;
   onChange: (next: EqualizerSettings) => void;
   onToggleOled: (enabled: boolean) => void;
   onToggleSnow: (enabled: boolean) => void;
   onChangeCrossfade: (seconds: number) => void;
-  onChangeLiquidGlass: (intensity: number) => void;
+  onChangeLiquidGlassConfig: (next: LiquidGlassConfig) => void;
 }
 
 function fmtDb(v: number): string {
@@ -39,12 +45,12 @@ export function SettingsEqualizer({
   oledEnabled,
   snowEnabled,
   crossfadeSeconds,
-  liquidGlassIntensity,
+  liquidGlassConfig,
   onChange,
   onToggleOled,
   onToggleSnow,
   onChangeCrossfade,
-  onChangeLiquidGlass,
+  onChangeLiquidGlassConfig,
 }: SettingsEqualizerProps) {
   const [presetName, setPresetName] = useState('');
 
@@ -118,7 +124,7 @@ export function SettingsEqualizer({
       class="eq-card"
       data-theme={theme}
       data-oled={oledEnabled && theme === 'dark' ? '1' : undefined}
-      data-lg={liquidGlassIntensity > 0 ? '1' : undefined}
+      data-lg={liquidGlassConfig.intensity > 0 ? '1' : undefined}
       aria-label="Эквалайзер"
     >
       <div class="eq-header">
@@ -286,28 +292,6 @@ export function SettingsEqualizer({
         <div class="eq-extra-item eq-extra-item--slider">
           <div class="eq-extra-top">
             <div class="eq-extra-text">
-              <span class="eq-extra-title">Жидкое стекло</span>
-              <span class="eq-extra-desc">Преломление, дисперсия и блик на панелях SC (Liquid Glass)</span>
-            </div>
-            <span class="eq-extra-val">
-              {liquidGlassIntensity > 0 ? `${liquidGlassIntensity}%` : 'Выкл'}
-            </span>
-          </div>
-          <input
-            type="range"
-            class="eq-hslider"
-            min={0}
-            max={100}
-            step={5}
-            value={liquidGlassIntensity}
-            aria-label="Сила жидкого стекла"
-            onInput={(e) => onChangeLiquidGlass(Number((e.target as HTMLInputElement).value))}
-          />
-        </div>
-
-        <div class="eq-extra-item eq-extra-item--slider">
-          <div class="eq-extra-top">
-            <div class="eq-extra-text">
               <span class="eq-extra-title">Кроссфейд (Моя волна)</span>
               <span class="eq-extra-desc">Авто-сведение в конце трека; при скипе — 0.35 сек. Для родного плеера SC недоступен.</span>
             </div>
@@ -330,6 +314,13 @@ export function SettingsEqualizer({
           />
         </div>
       </div>
+
+      <LiquidGlassLab
+        theme={theme}
+        oledEnabled={oledEnabled}
+        config={liquidGlassConfig}
+        onChange={onChangeLiquidGlassConfig}
+      />
     </section>
   );
 }

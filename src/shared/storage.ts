@@ -3,8 +3,51 @@ import {
   STORAGE_KEYS,
   type EqualizerSettings,
   type ExtensionSettings,
+  type LiquidGlassConfig,
   type UpdateCache,
 } from './types';
+
+export const DEFAULT_LIQUID_GLASS_CONFIG: LiquidGlassConfig = {
+  intensity: 0,
+  blurPx: 14,
+  refraction: 0.69,
+  chromAberration: 0.05,
+  edgeHighlight: 0.22,
+  topSpecular: 0.28,
+  opacity: 0.26,
+  saturation: 1.35,
+  brightness: 1.04,
+  cornerRadius: 12,
+  shadowOpacity: 0.28,
+};
+
+function clampNum(raw: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof raw === 'number' && Number.isFinite(raw) ? raw : fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+export function sanitizeLiquidGlassConfig(
+  raw?: Partial<LiquidGlassConfig> | null,
+  fallbackIntensity = 0,
+): LiquidGlassConfig {
+  const d = DEFAULT_LIQUID_GLASS_CONFIG;
+  if (!raw || typeof raw !== 'object') {
+    return { ...d, intensity: sanitizeLiquidGlassIntensity(fallbackIntensity) };
+  }
+  return {
+    intensity: Math.round(clampNum(raw.intensity, 0, 100, fallbackIntensity)),
+    blurPx: Math.round(clampNum(raw.blurPx, 0, 32, d.blurPx) * 2) / 2,
+    refraction: Math.round(clampNum(raw.refraction, 0, 1.5, d.refraction) * 100) / 100,
+    chromAberration: Math.round(clampNum(raw.chromAberration, 0, 0.15, d.chromAberration) * 1000) / 1000,
+    edgeHighlight: Math.round(clampNum(raw.edgeHighlight, 0, 1, d.edgeHighlight) * 100) / 100,
+    topSpecular: Math.round(clampNum(raw.topSpecular, 0, 1, d.topSpecular) * 100) / 100,
+    opacity: Math.round(clampNum(raw.opacity, 0.05, 0.9, d.opacity) * 100) / 100,
+    saturation: Math.round(clampNum(raw.saturation, 0.5, 2.2, d.saturation) * 100) / 100,
+    brightness: Math.round(clampNum(raw.brightness, 0.6, 1.4, d.brightness) * 100) / 100,
+    cornerRadius: Math.round(clampNum(raw.cornerRadius, 4, 40, d.cornerRadius)),
+    shadowOpacity: Math.round(clampNum(raw.shadowOpacity, 0, 0.8, d.shadowOpacity) * 100) / 100,
+  };
+}
 
 export const DEFAULT_UPDATE_CACHE: UpdateCache = {
   lastCheckedAt: 0,
@@ -63,6 +106,7 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
     STORAGE_KEYS.oledEnabled,
     STORAGE_KEYS.crossfadeSeconds,
     STORAGE_KEYS.liquidGlassIntensity,
+    STORAGE_KEYS.liquidGlassConfig,
     TASTE_ONLY_MIGRATION_KEY,
     STORAGE_KEYS.defaultPlaylistId,
     STORAGE_KEYS.defaultPlaylistTitle,
@@ -106,6 +150,10 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
     oledEnabled: Boolean(raw[STORAGE_KEYS.oledEnabled]),
     crossfadeSeconds: sanitizeCrossfadeSeconds(raw[STORAGE_KEYS.crossfadeSeconds]),
     liquidGlassIntensity: sanitizeLiquidGlassIntensity(raw[STORAGE_KEYS.liquidGlassIntensity]),
+    liquidGlassConfig: sanitizeLiquidGlassConfig(
+      raw[STORAGE_KEYS.liquidGlassConfig] as Partial<LiquidGlassConfig> | undefined,
+      sanitizeLiquidGlassIntensity(raw[STORAGE_KEYS.liquidGlassIntensity]),
+    ),
     defaultPlaylistId:
       typeof raw[STORAGE_KEYS.defaultPlaylistId] === 'number'
         ? raw[STORAGE_KEYS.defaultPlaylistId]
@@ -156,6 +204,15 @@ export async function setLiquidGlassIntensity(intensity: number): Promise<number
   const val = sanitizeLiquidGlassIntensity(intensity);
   await chrome.storage.local.set({ [STORAGE_KEYS.liquidGlassIntensity]: val });
   return val;
+}
+
+export async function setLiquidGlassConfig(config: LiquidGlassConfig): Promise<LiquidGlassConfig> {
+  const clean = sanitizeLiquidGlassConfig(config, config.intensity);
+  await chrome.storage.local.set({
+    [STORAGE_KEYS.liquidGlassIntensity]: clean.intensity,
+    [STORAGE_KEYS.liquidGlassConfig]: clean,
+  });
+  return clean;
 }
 
 export async function setDefaultPlaylist(id: number | null, title: string): Promise<void> {
