@@ -29,7 +29,7 @@ export function classifyTrackLanguage(track: ScTrack): Exclude<LanguageFilter, '
   const title = track.title ?? '';
   const artist = track.user?.username ?? '';
   const tags = track.tag_list ?? '';
-  const genre = normalizeGenre(track.genre);
+  const genre = normalizeGenre(track.genre, track.tag_list);
   const combinedMeta = `${title} ${tags}`;
 
   if (
@@ -98,7 +98,8 @@ export function passesUserFilters(track: ScTrack, ctx: FilterContext): boolean {
 
   // Genre multi-select filter
   if (filters.genres.length > 0) {
-    const genre = normalizeGenre(track.genre);
+    const genre = normalizeGenre(track.genre, track.tag_list);
+    if (!genre) return false;
     const allowed = new Set(filters.genres.map((g) => g.toLowerCase()));
     if (!allowed.has(genre.toLowerCase())) return false;
   }

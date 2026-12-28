@@ -2,7 +2,7 @@
   display: block;
   width: 100%;
   margin: 0 0 20px 0;
-  font-family: var(--font-main, 'Soehne', 'Interstate', 'SoundCloud Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif);
+  font-family: var(--ow-font), var(--font-main), 'Soehne', 'SoundCloud Sans', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   box-sizing: border-box;
 }
@@ -26,6 +26,7 @@
   border: 1px solid var(--eq-border);
   border-radius: 4px;
   padding: 18px 22px;
+  font-family: inherit;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -62,6 +63,7 @@
 
 .eq-title {
   margin: 0;
+  font-family: inherit;
   font-size: 16px;
   font-weight: 700;
   color: var(--eq-text);

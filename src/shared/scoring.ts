@@ -16,7 +16,8 @@ export interface ScoreDelta {
 }
 
 export function scoreColdStart(): ScoreDelta {
-  return { artistDelta: 2, genreTagDelta: 2, cooldownMs: 0 };
+  // Subtle initial nudge (8-10x smaller than old +2) so live listening drives recommendations
+  return { artistDelta: 0.25, genreTagDelta: 0.2, cooldownMs: 0 };
 }
 
 export function scoreLike(): ScoreDelta {

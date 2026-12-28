@@ -11,6 +11,34 @@ describe('localizer and pluralization', () => {
     expect(translateDynamicString('2 plays')).toBe('2 прослушивания');
     expect(translateDynamicString('5 plays')).toBe('5 прослушиваний');
     expect(translateDynamicString('just now')).toBe('только что');
+    expect(translateDynamicString('0% of uploads used')).toBe('0% лимита загрузок использовано');
+    expect(translateDynamicString('neketke@example.com (Primary)')).toBe(
+      'neketke@example.com (Основной)',
+    );
+  });
+
+  it('translates Artist Studio, More menu, and Settings strings including select options', () => {
+    document.body.innerHTML = `
+      <div>
+        <span id="studio">Artist Studio</span>
+        <span id="about">About us</span>
+        <span id="sec">Security</span>
+        <span id="theme">Change theme</span>
+        <span id="revoke">Revoke access</span>
+        <select><option id="opt-month">September</option><option id="opt-custom">UserTrackName</option></select>
+      </div>
+    `;
+    const loc = new SoundCloudLocalizer();
+    loc.setEnabled(true);
+    expect(document.getElementById('studio')?.textContent).toBe('Студия артиста');
+    expect(document.getElementById('about')?.textContent).toBe('О нас');
+    expect(document.getElementById('sec')?.textContent).toBe('Безопасность');
+    expect(document.getElementById('theme')?.textContent).toBe('Сменить тему');
+    expect(document.getElementById('revoke')?.textContent).toBe('Отозвать доступ');
+    expect(document.getElementById('opt-month')?.textContent).toBe('Сентябрь');
+    expect(document.getElementById('opt-custom')?.textContent).toBe('UserTrackName');
+    loc.setEnabled(false);
+    expect(document.getElementById('opt-month')?.textContent).toBe('September');
   });
 
   it('translates UI, protects UGC, and restores exact originals on disable', () => {

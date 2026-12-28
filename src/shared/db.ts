@@ -1,3 +1,4 @@
+import { isDisplayableGenre } from './genres';
 import {
   DEFAULT_WAVE_FILTERS,
   type BannedTrackRecord,
@@ -131,13 +132,18 @@ export async function addWeight(
   key: string,
   label: string,
   delta: number,
+  capAbs?: number,
 ): Promise<number> {
   if (!key || delta === 0) return 0;
+  if (storeName === 'weights_genres' && !isDisplayableGenre(key)) return 0;
   const db = await openDatabase();
   const tx = db.transaction(storeName, 'readwrite');
   const store = tx.objectStore(storeName);
   const existing = await reqToPromise<WeightRecord | undefined>(store.get(key));
-  const nextWeight = Math.round(((existing?.weight ?? 0) + delta) * 100) / 100;
+  let nextWeight = Math.round(((existing?.weight ?? 0) + delta) * 100) / 100;
+  if (capAbs !== undefined && capAbs > 0) {
+    nextWeight = Math.max(-capAbs, Math.min(capAbs, nextWeight));
+  }
   store.put({
     key,
     label: label || existing?.label || key,
@@ -146,6 +152,42 @@ export async function addWeight(
   } satisfies WeightRecord);
   await txComplete(tx);
   return nextWeight;
+}
+
+export async function runV101WeightCleanup(): Promise<void> {
+  const alreadyMigrated = await getSetting<boolean>('v101_weight_cleanup', false);
+  if (alreadyMigrated) return;
+
+  const db = await openDatabase();
+  const weightStores = [STORES.weightsArtists, STORES.weightsGenres, STORES.weightsTags] as const;
+  const tx = db.transaction([...weightStores, STORES.settings], 'readwrite');
+
+  // Remove stale "Other" genre entries and gently downscale old inflated cold-start weights (÷8)
+  const hadOldColdStart = await reqToPromise<{ key: string; value: boolean } | undefined>(
+    tx.objectStore(STORES.settings).get('cold_start_seeded'),
+  );
+
+  for (const storeName of weightStores) {
+    const store = tx.objectStore(storeName);
+    const items = await reqToPromise<WeightRecord[]>(store.getAll());
+    for (const item of items) {
+      if (storeName === STORES.weightsGenres && !isDisplayableGenre(item.key)) {
+        store.delete(item.key);
+        continue;
+      }
+      if (hadOldColdStart?.value) {
+        const scaled = Math.round((item.weight / 8) * 100) / 100;
+        if (Math.abs(scaled) < 0.05) {
+          store.delete(item.key);
+        } else {
+          store.put({ ...item, weight: scaled });
+        }
+      }
+    }
+  }
+
+  tx.objectStore(STORES.settings).put({ key: 'v101_weight_cleanup', value: true });
+  await txComplete(tx);
 }
 
 export async function upsertTrackHistory(record: TrackHistoryRecord): Promise<void> {
@@ -349,9 +391,11 @@ export async function getWaveDashboardData(): Promise<WaveDashboardData> {
   const sortDesc = (a: WeightRecord, b: WeightRecord) => b.weight - a.weight;
   const sortAsc = (a: WeightRecord, b: WeightRecord) => a.weight - b.weight;
 
+  const cleanGenres = genres.filter((g) => isDisplayableGenre(g.key));
+
   return {
-    genresTop: genres.filter((g) => g.weight > 0).sort(sortDesc).slice(0, 10),
-    genresBottom: genres.filter((g) => g.weight < 0).sort(sortAsc).slice(0, 10),
+    genresTop: cleanGenres.filter((g) => g.weight > 0).sort(sortDesc).slice(0, 10),
+    genresBottom: cleanGenres.filter((g) => g.weight < 0).sort(sortAsc).slice(0, 10),
     artistsTop: artists.filter((a) => a.weight > 0).sort(sortDesc).slice(0, 10),
     artistsBottom: artists.filter((a) => a.weight < 0).sort(sortAsc).slice(0, 10),
     mutedArtists: muted.filter((m) => m.muted).sort((a, b) => (b.mutedAt ?? 0) - (a.mutedAt ?? 0)),

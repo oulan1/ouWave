@@ -157,32 +157,70 @@ export const ACTIVITY_PROFILE: Record<
   },
 };
 
-export function normalizeGenre(raw?: string): string {
-  if (!raw) return 'Other';
-  const trimmed = raw.trim().toLowerCase();
-  if (!trimmed) return 'Other';
-  const exact = SC_GENRES.find((g) => g.toLowerCase() === trimmed);
-  if (exact) return exact;
-  if (trimmed.includes('hip') || trimmed.includes('rap') || trimmed === 'phonk') {
-    return 'Hip-hop & Rap';
+export function normalizeGenre(raw?: string, tagList?: string): string {
+  const candidates: string[] = [];
+  if (raw && raw.trim()) candidates.push(raw.trim());
+  if (tagList && tagList.trim()) candidates.push(tagList.trim());
+
+  for (const source of candidates) {
+    const trimmed = source.toLowerCase();
+    if (!trimmed || trimmed === 'other' || trimmed === 'music' || trimmed === 'all-music') {
+      continue;
+    }
+
+    const exact = SC_GENRES.find((g) => g.toLowerCase() === trimmed);
+    if (exact) return exact;
+
+    if (
+      /\b(hip[- ]?hop|rap|phonk|drill|plugg|boom\s?bap|grime|cloud\s?rap|hyperpop|glitchcore)\b/.test(
+        trimmed,
+      )
+    ) {
+      return 'Hip-hop & Rap';
+    }
+    if (/\b(dnb|drum\s*(&|and)?\s*bass|jungle|liquid)\b/.test(trimmed)) return 'Drum & Bass';
+    if (/\b(r&b|rnb|soul|neo[- ]?soul)\b/.test(trimmed)) return 'R&B & Soul';
+    if (/\b(edm|big\s?room|future\s?bass|hardstyle|electro\s?house|dance)\b/.test(trimmed)) {
+      return 'Dance & EDM';
+    }
+    if (/\b(deep\s?house|melodic\s?house|afro\s?house)\b/.test(trimmed)) return 'Deep House';
+    if (/\b(tech\s?house|house|ukg|garage)\b/.test(trimmed)) return 'House';
+    if (/\b(techno|hard\s?techno|minimal|rave)\b/.test(trimmed)) return 'Techno';
+    if (/\b(trance|psytrance)\b/.test(trimmed)) return 'Trance';
+    if (/\b(dubstep|riddim|bass\s?music)\b/.test(trimmed)) return 'Dubstep';
+    if (/\b(trap|wave|witch\s?house|phonkwave)\b/.test(trimmed)) return 'Trap';
+    if (/\b(trip[- ]?hop|downtempo)\b/.test(trimmed)) return 'Triphop';
+    if (/\b(ambient|lo[- ]?fi|chillout|chillwave|drone|sleep)\b/.test(trimmed)) return 'Ambient';
+    if (/\b(synthwave|retrowave|electronic|electronica|idm|breakbeat|electro)\b/.test(trimmed)) {
+      return 'Electronic';
+    }
+    if (/\b(alt[- ]?rock|alternative|post[- ]?punk|shoegaze|grunge|emo)\b/.test(trimmed)) {
+      return 'Alternative Rock';
+    }
+    if (/\b(metal|deathcore|metalcore|heavy|black\s?metal|thrash)\b/.test(trimmed)) return 'Metal';
+    if (/\b(rock|punk|garage\s?rock|hard\s?rock)\b/.test(trimmed)) return 'Rock';
+    if (/\b(indie|bedroom\s?pop|dream\s?pop)\b/.test(trimmed)) return 'Indie';
+    if (/\b(folk|singer[- ]?songwriter|acoustic)\b/.test(trimmed)) {
+      return 'Folk & Singer-Songwriter';
+    }
+    if (/\b(jazz|blues|bossa)\b/.test(trimmed)) return 'Jazz & Blues';
+    if (/\b(classical|orchestral|symphony|opera|baroque)\b/.test(trimmed)) return 'Classical';
+    if (/\b(piano|neoclassical)\b/.test(trimmed)) return 'Piano';
+    if (/\b(soundtrack|ost|score|cinematic)\b/.test(trimmed)) return 'Soundtrack';
+    if (/\b(disco|nu[- ]?disco|funk)\b/.test(trimmed)) return 'Disco';
+    if (/\b(reggaeton|dembow)\b/.test(trimmed)) return 'Reggaeton';
+    if (/\b(dancehall)\b/.test(trimmed)) return 'Dancehall';
+    if (/\b(reggae|dub)\b/.test(trimmed)) return 'Reggae';
+    if (/\b(latin|salsa|bachata)\b/.test(trimmed)) return 'Latin';
+    if (/\b(country|americana)\b/.test(trimmed)) return 'Country';
+    if (/\b(world|afrobeat|ethnic)\b/.test(trimmed)) return 'World';
+    if (/\b(pop|k[- ]?pop|j[- ]?pop|synth[- ]?pop)\b/.test(trimmed)) return 'Pop';
   }
-  if (trimmed.includes('dnb') || trimmed.includes('drum')) return 'Drum & Bass';
-  if (trimmed.includes('r&b') || trimmed.includes('rnb') || trimmed.includes('soul')) {
-    return 'R&B & Soul';
-  }
-  if (trimmed.includes('edm') || trimmed.includes('dance')) return 'Dance & EDM';
-  if (trimmed.includes('deep house')) return 'Deep House';
-  if (trimmed.includes('house')) return 'House';
-  if (trimmed.includes('techno')) return 'Techno';
-  if (trimmed.includes('trap')) return 'Trap';
-  if (trimmed.includes('dubstep')) return 'Dubstep';
-  if (trimmed.includes('ambient') || trimmed.includes('lofi') || trimmed.includes('lo-fi')) {
-    return 'Ambient';
-  }
-  if (trimmed.includes('alt')) return 'Alternative Rock';
-  if (trimmed.includes('rock')) return 'Rock';
-  if (trimmed.includes('indie')) return 'Indie';
-  if (trimmed.includes('electro')) return 'Electronic';
-  if (trimmed.includes('pop')) return 'Pop';
-  return raw.trim();
+
+  return '';
+}
+
+export function isDisplayableGenre(genre: string): boolean {
+  const g = genre.trim().toLowerCase();
+  return Boolean(g && g !== 'other' && g !== 'unknown' && g !== 'none' && g !== 'all-music');
 }

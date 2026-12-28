@@ -6,7 +6,7 @@
 
 **Нативная «Моя волна», 10-полосный эквалайзер, режим оптимизации ОЗУ и полный русификатор для SoundCloud**
 
-[![Version](https://img.shields.io/badge/version-1.0.0-8B5CF6?style=flat-square)](https://github.com/oulan1/ouWave/releases)
+[![Version](https://img.shields.io/badge/version-1.0.1-8B5CF6?style=flat-square)](https://github.com/oulan1/ouWave/releases)
 [![Manifest V3](https://img.shields.io/badge/Manifest-V3-6D28D9?style=flat-square)](https://developer.chrome.com/docs/extensions/mv3/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square)](https://www.typescriptlang.org/)
 [![Browsers](https://img.shields.io/badge/Chrome%20%7C%20Edge%20%7C%20Brave%20%7C%20Opera-supported-A855F7?style=flat-square)](https://github.com/oulan1/ouWave/releases/latest)
@@ -48,7 +48,7 @@
 
 | Событие | Артист | Жанр и теги | Дополнительно |
 | :--- | :---: | :---: | :--- |
-| Холодный старт (последние лайки SC) | `+2` | `+2` | Тихо при первом запуске |
+| Холодный старт (последние 50 лайков SC) | `+0.25` | `+0.2` | Мягкий старт с потолком (≤ 1.5–2.0), чтобы активное прослушивание формировало вкус |
 | Лайк (+ синхр. с аккаунтом SC) | `+5` | `+3` | Приоритетный источник для `/related` |
 | Повтор или перемотка назад `≥ 30 сек` | `+3` | `+2` | Максимум 1 раз за воспроизведение |
 | Перемотка назад `< 30 сек` | `0` | `0` | Без начисления |

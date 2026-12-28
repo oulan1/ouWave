@@ -8,6 +8,7 @@ import {
 import {
   COOLDOWN_EARLY_SKIP_MS,
   COOLDOWN_FINISHED_MS,
+  scoreColdStart,
   scoreDislike,
   scoreLike,
   scorePlaybackEnd,
@@ -20,6 +21,12 @@ describe('scoring engine', () => {
   beforeEach(async () => {
     resetDbConnectionForTests();
     await resetAllWaveData();
+  });
+
+  it('uses gentle cold-start weights (8-10x smaller than active likes)', () => {
+    const cs = scoreColdStart();
+    expect(cs.artistDelta).toBeLessThanOrEqual(0.3);
+    expect(cs.genreTagDelta).toBeLessThanOrEqual(0.25);
   });
 
   it('gives strictly 0/0 on seek back of 10s and 29s, and +3/+2 on >=30s once per play', () => {

@@ -4,6 +4,7 @@ import {
   filterCandidates,
   isNicheTrack,
 } from '../src/shared/filters';
+import { isDisplayableGenre, normalizeGenre } from '../src/shared/genres';
 import {
   DEFAULT_WAVE_FILTERS,
   type ScScoringState,
@@ -107,5 +108,15 @@ describe('filters', () => {
     expect(
       classifyTrackLanguage(makeTrack({ title: 'Phonk type beat', genre: 'Hip-hop & Rap' })),
     ).toBe('instrumental');
+  });
+
+  it('never emits Other for unknown/empty genres and infers genre from tag_list', () => {
+    expect(normalizeGenre('')).toBe('');
+    expect(normalizeGenre('Other')).toBe('');
+    expect(normalizeGenre('', 'phonk drift dark')).toBe('Hip-hop & Rap');
+    expect(normalizeGenre('Other', 'deep house sunset')).toBe('Deep House');
+    expect(isDisplayableGenre('Other')).toBe(false);
+    expect(isDisplayableGenre('')).toBe(false);
+    expect(isDisplayableGenre('Electronic')).toBe(true);
   });
 });

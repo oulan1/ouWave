@@ -41,7 +41,6 @@ const UGC_EXCLUSION_SELECTOR = [
   'input',
   'textarea',
   'select',
-  'option',
   'code',
   'pre',
   'script',
@@ -54,7 +53,7 @@ const TRANSLATABLE_ATTRS = ['placeholder', 'title', 'aria-label'] as const;
 
 export function lookupUiTranslation(raw: string): string | null {
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 140) return null;
+  if (!trimmed || trimmed.length > 260) return null;
 
   const exact = UI_DICTIONARY[trimmed];
   if (exact) return exact;
@@ -108,6 +107,11 @@ export class SoundCloudLocalizer {
   private isExcluded(node: Node): boolean {
     const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
     if (!el) return true;
+    // Allow unambiguous UI dictionary options (e.g., months/gender) inside settings selects
+    if (el.tagName === 'OPTION') {
+      const text = node.nodeValue?.trim() ?? '';
+      return !UI_DICTIONARY[text];
+    }
     return Boolean(el.closest(UGC_EXCLUSION_SELECTOR));
   }
 

@@ -12,8 +12,8 @@ export function scoreCandidateTrack(
   filters: WaveFilters,
 ): number {
   const artistW = compressWeight(state.artistWeights.get(track.user_id) ?? 0);
-  const genre = normalizeGenre(track.genre);
-  const genreW = compressWeight(state.genreWeights.get(genre) ?? 0);
+  const genre = normalizeGenre(track.genre, track.tag_list);
+  const genreW = genre ? compressWeight(state.genreWeights.get(genre) ?? 0) : 0;
 
   const tags = parseTrackTags(track.tag_list);
   let tagSum = 0;
@@ -105,20 +105,22 @@ export function respectsAntiLooping(
 
   const lockedSingleGenre = filters.genres.length === 1;
   if (!lockedSingleGenre) {
-    const genre = normalizeGenre(candidate.genre);
-    // Max 2 in a row
-    if (
-      history.length >= 2 &&
-      history[history.length - 1].genre === genre &&
-      history[history.length - 2].genre === genre
-    ) {
-      return false;
-    }
-    // Max 40% (4 tracks) in rolling window of 10 (9 preceding + candidate <= 4)
-    const recent10 = history.slice(-9);
-    const sameGenreCount = recent10.filter((h) => h.genre === genre).length;
-    if (sameGenreCount >= 4) {
-      return false;
+    const genre = normalizeGenre(candidate.genre, candidate.tag_list);
+    if (genre) {
+      // Max 2 in a row
+      if (
+        history.length >= 2 &&
+        history[history.length - 1].genre === genre &&
+        history[history.length - 2].genre === genre
+      ) {
+        return false;
+      }
+      // Max 40% (4 tracks) in rolling window of 10 (9 preceding + candidate <= 4)
+      const recent10 = history.slice(-9);
+      const sameGenreCount = recent10.filter((h) => h.genre === genre).length;
+      if (sameGenreCount >= 4) {
+        return false;
+      }
     }
   }
 
@@ -163,7 +165,7 @@ export function buildWaveQueue(opts: QueueBuildOptions): ScTrack[] {
     .map((track) => ({
       item: track,
       score: scoreCandidateTrack(track, opts.state, opts.filters),
-      genre: normalizeGenre(track.genre),
+      genre: normalizeGenre(track.genre, track.tag_list),
     }))
     .sort((a, b) => b.score - a.score);
 
@@ -209,7 +211,7 @@ export function buildWaveQueue(opts: QueueBuildOptions): ScTrack[] {
     result.push(picked);
     rollingHistory.push({
       artistId: picked.user_id,
-      genre: normalizeGenre(picked.genre),
+      genre: normalizeGenre(picked.genre, picked.tag_list),
     });
   }
 

@@ -12,6 +12,7 @@ import {
   pushSessionHistory,
   recordArtistDislike,
   resetAllWaveData,
+  runV101WeightCleanup,
   saveWaveFilters,
   setSetting,
   unbanTrack,
@@ -71,19 +72,33 @@ const WAVE_HOST_ID = 'ouwave-wave-host';
 const EQ_HOST_ID = 'ouwave-eq-host';
 
 function isWaveRoute(pathname: string): boolean {
-  return (
-    pathname === '/' ||
-    pathname === '' ||
-    pathname === '/discover' ||
-    pathname === '/discover/' ||
-    pathname === '/feed' ||
-    pathname === '/feed/'
-  );
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  return clean === '/' || clean === '/discover' || clean === '/feed' || clean === '/home';
 }
 
 function isSettingsRoute(pathname: string): boolean {
   if (pathname.startsWith('/signin')) return false;
-  return pathname === '/settings' || pathname.startsWith('/settings/');
+  return (
+    pathname === '/settings' ||
+    pathname.startsWith('/settings/') ||
+    pathname === '/you/settings' ||
+    pathname.startsWith('/you/settings/') ||
+    pathname === '/account/settings' ||
+    pathname.startsWith('/account/settings/')
+  );
+}
+
+function detectSiteFontFamily(): string {
+  const probe =
+    document.querySelector('header .header__navMenu a') ??
+    document.querySelector('#content h1, #content h2, #content') ??
+    document.body;
+  if (!probe) return "'Soehne', 'SoundCloud Sans', 'Inter', system-ui, -apple-system, sans-serif";
+  const computed = getComputedStyle(probe).fontFamily?.trim();
+  if (!computed || computed.toLowerCase().includes('times')) {
+    return "'Soehne', 'SoundCloud Sans', 'Inter', system-ui, -apple-system, sans-serif";
+  }
+  return computed;
 }
 
 class OuWaveContentApp {
@@ -124,6 +139,8 @@ class OuWaveContentApp {
   private pendingMemoryResolver: ((s: MemoryStats) => void) | null = null;
   private pendingTrimResolver: ((n: number) => void) | null = null;
   private routeObserverTimer: number | null = null;
+  private lastKnownHref = '';
+  private siteFontFamily = "'Soehne', 'SoundCloud Sans', 'Inter', system-ui, -apple-system, sans-serif";
 
   constructor() {
     this.hotCache = new HotHistoryCache(async (trackId) => {
@@ -154,10 +171,12 @@ class OuWaveContentApp {
     this.postToMain({ type: 'SET_RAM_OPT', enabled: stored.ramOptimizationEnabled });
     this.postToMain({ type: 'SET_EQ_SETTINGS', settings: this.eqSettings });
 
-    // Load DB state
+    // Load DB state & apply v1.0.1 cleanup (drop stale 'Other' + scale down old cold-start weights)
+    await runV101WeightCleanup();
     this.filters = await getWaveFilters();
     this.sessionHistoryList = await getSessionHistory(200);
     await applyWeeklyDecayIfDue();
+    this.siteFontFamily = detectSiteFontFamily();
 
     // Observe light/dark theme
     observeSiteTheme((nextTheme) => {
@@ -196,7 +215,24 @@ class OuWaveContentApp {
     });
 
     // Route & DOM resilience observer for SoundCloud SPA
+    this.lastKnownHref = location.href;
     this.syncMounts();
+    window.addEventListener('popstate', () => this.syncMounts());
+    window.addEventListener('hashchange', () => this.syncMounts());
+
+    // Lightweight URL poll guarantees SPA transitions never miss mounting/unmounting
+    window.setInterval(() => {
+      const hrefChanged = location.href !== this.lastKnownHref;
+      if (hrefChanged) {
+        this.lastKnownHref = location.href;
+      }
+      const needWave = isWaveRoute(location.pathname) && !this.waveHost?.isConnected;
+      const needEq = isSettingsRoute(location.pathname) && !this.eqHost?.isConnected;
+      if (hrefChanged || needWave || needEq) {
+        this.syncMounts();
+      }
+    }, 400);
+
     const mo = new MutationObserver(() => {
       if (this.routeObserverTimer !== null) return;
       this.routeObserverTimer = window.setTimeout(() => {
@@ -374,14 +410,23 @@ class OuWaveContentApp {
     this.coldStartDone = true;
     await setSetting('cold_start_seeded', true);
 
-    const likes = await fetchUserLikes(this.session, 150);
+    const likes = await fetchUserLikes(this.session, 50);
     const delta = scoreColdStart();
+    // Subtle cold-start cap so real listening quickly takes over recommendations
     for (const track of likes) {
-      const genre = normalizeGenre(track.genre);
-      await addWeight('weights_artists', String(track.user_id), track.user?.username ?? '', delta.artistDelta);
-      await addWeight('weights_genres', genre, genre, delta.genreTagDelta);
-      for (const tag of parseTrackTags(track.tag_list).slice(0, 4)) {
-        await addWeight('weights_tags', tag, tag, delta.genreTagDelta);
+      const genre = normalizeGenre(track.genre, track.tag_list);
+      await addWeight(
+        'weights_artists',
+        String(track.user_id),
+        track.user?.username ?? '',
+        delta.artistDelta,
+        1.5,
+      );
+      if (genre) {
+        await addWeight('weights_genres', genre, genre, delta.genreTagDelta, 2.0);
+      }
+      for (const tag of parseTrackTags(track.tag_list).slice(0, 3)) {
+        await addWeight('weights_tags', tag, tag, delta.genreTagDelta, 1.5);
       }
       await upsertTrackHistory({
         trackId: track.id,
@@ -479,12 +524,14 @@ class OuWaveContentApp {
     outcome?: 'finished' | 'skip_early' | 'skip_mid' | 'skip_late' | 'dislike' | 'like',
     extra?: { liked?: boolean; disliked?: boolean },
   ): Promise<void> {
-    const genre = normalizeGenre(track.genre);
+    const genre = normalizeGenre(track.genre, track.tag_list);
     if (artistDelta !== 0) {
       await addWeight('weights_artists', String(track.user_id), track.user?.username ?? '', artistDelta);
     }
     if (genreTagDelta !== 0) {
-      await addWeight('weights_genres', genre, genre, genreTagDelta);
+      if (genre) {
+        await addWeight('weights_genres', genre, genre, genreTagDelta);
+      }
       for (const tag of parseTrackTags(track.tag_list).slice(0, 5)) {
         await addWeight('weights_tags', tag, tag, genreTagDelta);
       }
@@ -750,34 +797,52 @@ class OuWaveContentApp {
     await setEqualizerSettings(next);
   };
 
+  private applyHostFont(host: HTMLElement): void {
+    const fresh = detectSiteFontFamily();
+    if (fresh) this.siteFontFamily = fresh;
+    host.style.setProperty('--ow-font', this.siteFontFamily);
+  }
+
   private mountWave(): void {
-    const content = document.querySelector('#content');
-    if (!content) return;
+    try {
+      const content = document.querySelector('#content');
+      if (!content) return;
 
-    const fluid = content.querySelector('.l-fluid-fixed');
-    const anchor = fluid ?? content.firstElementChild;
+      // .l-fluid-fixed is nested inside an unnamed wrapper <div> inside #content on live SC!
+      // Always insert into anchor.parentElement so insertBefore never throws NotFoundError.
+      const fluid = content.querySelector('.l-fluid-fixed');
+      const anchor = fluid ?? content.firstElementChild;
+      const parent = anchor?.parentElement ?? content;
 
-    if (!this.waveHost) {
-      const host = document.createElement('div');
-      host.id = WAVE_HOST_ID;
-      const shadow = host.attachShadow({ mode: 'open' });
-      const style = document.createElement('style');
-      style.textContent = waveCss;
-      shadow.appendChild(style);
-      const mount = document.createElement('div');
-      shadow.appendChild(mount);
-      this.waveHost = host;
-      this.waveMountRoot = mount;
-    }
-
-    if (this.waveHost.parentElement !== content || (anchor && this.waveHost.nextElementSibling !== anchor)) {
-      if (anchor) {
-        content.insertBefore(this.waveHost, anchor);
-      } else {
-        content.prepend(this.waveHost);
+      if (!this.waveHost) {
+        const host = document.createElement('div');
+        host.id = WAVE_HOST_ID;
+        const shadow = host.attachShadow({ mode: 'open' });
+        const style = document.createElement('style');
+        style.textContent = waveCss;
+        shadow.appendChild(style);
+        const mount = document.createElement('div');
+        shadow.appendChild(mount);
+        this.waveHost = host;
+        this.waveMountRoot = mount;
       }
+
+      this.applyHostFont(this.waveHost);
+
+      if (
+        this.waveHost.parentElement !== parent ||
+        (anchor && anchor.parentElement === parent && this.waveHost.nextElementSibling !== anchor)
+      ) {
+        if (anchor && anchor.parentElement === parent) {
+          parent.insertBefore(this.waveHost, anchor);
+        } else {
+          parent.prepend(this.waveHost);
+        }
+      }
+      this.renderWave();
+    } catch {
+      // Never let mount errors halt SPA observer or EQ widget
     }
-    this.renderWave();
   }
 
   private unmountWave(): void {
@@ -786,33 +851,53 @@ class OuWaveContentApp {
     }
   }
 
+  private findVisibleSettingsContainer(): Element | null {
+    const selectors = [
+      '#content .l-settings',
+      '#content .settings',
+      '#content .l-fluid-fixed > .l-main',
+      '#content .tabs__content',
+      '#content',
+    ];
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height >= 0) {
+        // Prefer prepending before settings card/tabs if inside #content
+        return el;
+      }
+    }
+    return document.querySelector('#content');
+  }
+
   private mountEq(): void {
-    const container =
-      document.querySelector('#content .settings') ??
-      document.querySelector('#content .l-settings') ??
-      document.querySelector('#content .tabs__content') ??
-      document.querySelector('#content .l-fluid-fixed > .l-main') ??
-      document.querySelector('#content');
+    try {
+      const container = this.findVisibleSettingsContainer();
+      if (!container) return;
 
-    if (!container) return;
+      if (!this.eqHost) {
+        const host = document.createElement('div');
+        host.id = EQ_HOST_ID;
+        const shadow = host.attachShadow({ mode: 'open' });
+        const style = document.createElement('style');
+        style.textContent = eqCss;
+        shadow.appendChild(style);
+        const mount = document.createElement('div');
+        shadow.appendChild(mount);
+        this.eqHost = host;
+        this.eqMountRoot = mount;
+      }
 
-    if (!this.eqHost) {
-      const host = document.createElement('div');
-      host.id = EQ_HOST_ID;
-      const shadow = host.attachShadow({ mode: 'open' });
-      const style = document.createElement('style');
-      style.textContent = eqCss;
-      shadow.appendChild(style);
-      const mount = document.createElement('div');
-      shadow.appendChild(mount);
-      this.eqHost = host;
-      this.eqMountRoot = mount;
+      this.applyHostFont(this.eqHost);
+
+      if (this.eqHost.parentElement !== container || container.firstElementChild !== this.eqHost) {
+        container.prepend(this.eqHost);
+      }
+      this.renderEq();
+    } catch {
+      // Never let EQ mount errors halt SPA observer
     }
-
-    if (this.eqHost.parentElement !== container || container.firstElementChild !== this.eqHost) {
-      container.prepend(this.eqHost);
-    }
-    this.renderEq();
   }
 
   private unmountEq(): void {

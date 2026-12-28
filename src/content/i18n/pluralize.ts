@@ -132,6 +132,24 @@ export function translateDynamicString(input: string): string | null {
     return 'Язык: Русский (ouWave)';
   }
 
+  // "0% of uploads used" / "35% of uploads used"
+  const uploadsPctMatch = trimmed.match(/^(\d+(?:\.\d+)?)%\s+of\s+uploads\s+used$/i);
+  if (uploadsPctMatch) {
+    return `${uploadsPctMatch[1]}% лимита загрузок использовано`;
+  }
+
+  // "N of M uploads used"
+  const uploadsCountMatch = trimmed.match(/^(\d+)\s+of\s+(\d+)\s+uploads\s+used$/i);
+  if (uploadsCountMatch) {
+    return `Использовано ${uploadsCountMatch[1]} из ${uploadsCountMatch[2]} загрузок`;
+  }
+
+  // "email@domain.com (Primary)" -> "email@domain.com (Основной)"
+  const primaryEmailMatch = trimmed.match(/^(.+?)\s*\(Primary\)$/i);
+  if (primaryEmailMatch) {
+    return `${primaryEmailMatch[1].trim()} (Основной)`;
+  }
+
   // "Updated X ago"
   const updatedMatch = trimmed.match(/^Updated\s+(.+)$/i);
   if (updatedMatch) {
@@ -139,5 +157,6 @@ export function translateDynamicString(input: string): string | null {
     if (inner) return `Обновлено ${inner}`;
   }
 
+  // "10 tracks" / "1 track" inside labels with minor whitespace/case differences
   return null;
 }
