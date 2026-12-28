@@ -355,11 +355,12 @@ export function WaveBanner(props: WaveBannerProps) {
                   src={artwork}
                   alt=""
                   loading="eager"
-                  onError={() =>
+                  onError={() => {
+                    const failedUrl = artwork;
                     setFailedArtUrls((prev) =>
-                      prev.includes(artwork) ? prev : [...prev.slice(-15), artwork],
-                    )
-                  }
+                      prev.includes(failedUrl) ? prev : [...prev.slice(-15), failedUrl],
+                    );
+                  }}
                 />
               ) : (
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="#ff5500" opacity="0.8">

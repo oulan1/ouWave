@@ -121,14 +121,36 @@ export class BottomPlayerSync {
         flex: 1;
         padding: 0 8px;
       }
+      .ouwave-badge-art-wrap {
+        width: 30px;
+        height: 30px;
+        border-radius: 2px;
+        flex-shrink: 0;
+        position: relative;
+        overflow: hidden;
+        background: #24242a;
+        border: 1px solid rgba(255,255,255,0.12);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+      }
+      .ouwave-badge-art-fallback {
+        color: #ff5500;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        opacity: 0.85;
+      }
       .ouwave-badge-art {
+        position: absolute;
+        inset: 0;
         width: 30px;
         height: 30px;
         border-radius: 2px;
         object-fit: cover;
-        flex-shrink: 0;
+        background: #24242a;
         cursor: pointer;
-        border: 1px solid rgba(255,255,255,0.12);
       }
       .ouwave-badge-meta {
         display: flex;
@@ -264,7 +286,14 @@ export class BottomPlayerSync {
       el.className = 'playbackSoundBadge ouwave-badge';
       el.setAttribute('data-ouwave-ugc', 'true');
       el.innerHTML = `
-        <img class="ouwave-badge-art" alt="" />
+        <div class="ouwave-badge-art-wrap">
+          <span class="ouwave-badge-art-fallback" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
+            </svg>
+          </span>
+          <img class="ouwave-badge-art" alt="" style="display:none" />
+        </div>
         <div class="ouwave-badge-meta">
           <a class="ouwave-badge-artist"></a>
           <a class="ouwave-badge-title"></a>
@@ -276,7 +305,7 @@ export class BottomPlayerSync {
         </button>
       `;
 
-      el.querySelector('.ouwave-badge-art')?.addEventListener('click', (ev) => {
+      el.querySelector('.ouwave-badge-art-wrap')?.addEventListener('click', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
         if (this.state?.track?.permalink_url) {
@@ -406,16 +435,44 @@ export class BottomPlayerSync {
           : '';
       const img = badge.querySelector<HTMLImageElement>('.ouwave-badge-art');
       if (img && img.dataset.owTrackId !== String(state.track.id)) {
-        img.dataset.owTrackId = String(state.track.id);
+        const trackIdStr = String(state.track.id);
+        img.dataset.owTrackId = trackIdStr;
+        img.dataset.owRetried = '0';
         img.dataset.owFallback = fallbackArt;
+        img.onload = () => {
+          if (img.dataset.owTrackId === trackIdStr) {
+            img.style.display = 'block';
+          }
+        };
         img.onerror = () => {
+          if (img.dataset.owTrackId !== trackIdStr) return;
+          // Retry once after 450ms for transient ERR_CONNECTION_RESET drops on sndcdn.com
+          if (img.dataset.owRetried === '0' && img.dataset.owPrimary) {
+            img.dataset.owRetried = '1';
+            const retryUrl = img.dataset.owPrimary;
+            window.setTimeout(() => {
+              if (img.dataset.owTrackId === trackIdStr) {
+                img.src = retryUrl;
+              }
+            }, 450);
+            return;
+          }
           const fb = img.dataset.owFallback || '';
           if (fb && img.src !== fb) {
             img.dataset.owFallback = '';
             img.src = fb;
+            return;
           }
+          img.style.display = 'none';
         };
-        img.src = primaryArt;
+        img.dataset.owPrimary = primaryArt;
+        if (primaryArt) {
+          img.style.display = 'none';
+          img.src = primaryArt;
+        } else {
+          img.removeAttribute('src');
+          img.style.display = 'none';
+        }
       }
 
       const artistEl = badge.querySelector<HTMLAnchorElement>('.ouwave-badge-artist');
