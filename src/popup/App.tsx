@@ -1,0 +1,396 @@
+import { useEffect, useState } from 'preact/hooks';
+import { getPresetName } from '../shared/eq-presets';
+import {
+  getStorageValues,
+  setLocalizerEnabled,
+  setRamOptimizationEnabled,
+} from '../shared/storage';
+import type {
+  EqualizerSettings,
+  MemoryStats,
+  UpdateCache,
+  WaveDashboardData,
+  WeightRecord,
+} from '../shared/types';
+
+type TabId = 'genres' | 'artists' | 'mute';
+
+const REPO_URL = 'https://github.com/oulan1/ouWave';
+
+function formatMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+}
+
+function ScoreSection({
+  title,
+  items,
+  kind,
+}: {
+  title: string;
+  items: WeightRecord[];
+  kind: 'pos' | 'neg';
+}) {
+  if (items.length === 0) return null;
+  const maxAbs = Math.max(...items.map((i) => Math.abs(i.weight)), 1);
+
+  return (
+    <div style="display:flex;flex-direction:column;gap:6px;">
+      <h4 class="pp-list-heading">{title}</h4>
+      {items.map((item) => {
+        const pct = Math.max(6, Math.round((Math.abs(item.weight) / maxAbs) * 100));
+        return (
+          <div key={item.key} class="pp-score-item">
+            <div class="pp-score-meta">
+              <span class="pp-score-name" title={item.label || item.key}>
+                {item.label || item.key}
+              </span>
+              <span class={`pp-score-num ${kind}`}>
+                {item.weight > 0 ? `+${item.weight.toFixed(1)}` : item.weight.toFixed(1)}
+              </span>
+            </div>
+            <div class="pp-bar-bg">
+              <div class={`pp-bar-fill ${kind}`} style={{ width: `${pct}%` }} />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function App() {
+  const version =
+    typeof chrome !== 'undefined' && chrome.runtime?.getManifest
+      ? chrome.runtime.getManifest().version
+      : '1.0.0';
+
+  const [localizerOn, setLocalizerOn] = useState(true);
+  const [ramOptOn, setRamOptOn] = useState(true);
+  const [eqSettings, setEqSettings] = useState<EqualizerSettings | null>(null);
+  const [updateCache, setUpdateCache] = useState<UpdateCache | null>(null);
+  const [memStats, setMemStats] = useState<MemoryStats | null>(null);
+  const [trimStatus, setTrimStatus] = useState<string | null>(null);
+  const [resetStatus, setResetStatus] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<TabId>('genres');
+  const [dashboard, setDashboard] = useState<WaveDashboardData>({
+    genresTop: [],
+    genresBottom: [],
+    artistsTop: [],
+    artistsBottom: [],
+    mutedArtists: [],
+    bannedTracks: [],
+  });
+
+  const refreshDashboard = async () => {
+    try {
+      const res = (await chrome.runtime.sendMessage({
+        type: 'GET_WAVE_DASHBOARD',
+      })) as WaveDashboardData | null;
+      if (res) setDashboard(res);
+    } catch {
+      // Active SC tab may not be open
+    }
+  };
+
+  const refreshMemory = async () => {
+    try {
+      const stats = (await chrome.runtime.sendMessage({
+        type: 'GET_SC_STATS',
+      })) as MemoryStats | null;
+      if (stats) setMemStats(stats);
+    } catch {
+      setMemStats(null);
+    }
+  };
+
+  useEffect(() => {
+    void (async () => {
+      const vals = await getStorageValues();
+      setLocalizerOn(vals.localizerEnabled);
+      setRamOptOn(vals.ramOptimizationEnabled);
+      setEqSettings(vals.equalizer);
+      setUpdateCache(vals.updateCache);
+
+      // Background update check (respects 6h cache)
+      try {
+        const upd = (await chrome.runtime.sendMessage({
+          type: 'CHECK_UPDATE',
+        })) as { ok?: boolean; cache?: UpdateCache } | null;
+        if (upd?.cache) setUpdateCache(upd.cache);
+      } catch {
+        // Ignore
+      }
+
+      await Promise.all([refreshMemory(), refreshDashboard()]);
+    })();
+  }, []);
+
+  const handleToggleLocalizer = async (next: boolean) => {
+    setLocalizerOn(next);
+    await setLocalizerEnabled(next);
+  };
+
+  const handleToggleRamOpt = async (next: boolean) => {
+    setRamOptOn(next);
+    await setRamOptimizationEnabled(next);
+  };
+
+  const handleTrimNow = async () => {
+    setTrimStatus('Чищу…');
+    try {
+      const res = (await chrome.runtime.sendMessage({
+        type: 'TRIM_SC_NOW',
+      })) as { ok?: boolean; trimmedBuffers?: number } | null;
+      await refreshMemory();
+      setTrimStatus(
+        res?.trimmedBuffers && res.trimmedBuffers > 0
+          ? `Очищено буферов: ${res.trimmedBuffers}`
+          : 'Память проверена',
+      );
+    } catch {
+      setTrimStatus('Откройте SoundCloud');
+    }
+    window.setTimeout(() => setTrimStatus(null), 2600);
+  };
+
+  const handleOpenSettings = () => {
+    chrome.runtime.sendMessage({ type: 'OPEN_SC_SETTINGS' }).catch(() => {});
+  };
+
+  const handlePerformUpdate = () => {
+    chrome.runtime.sendMessage({ type: 'PERFORM_UPDATE' }).catch(() => {});
+  };
+
+  const handleUnmute = async (artistId: number) => {
+    await chrome.runtime.sendMessage({ type: 'UNMUTE_ARTIST', artistId });
+    await refreshDashboard();
+  };
+
+  const handleUnban = async (trackId: number) => {
+    await chrome.runtime.sendMessage({ type: 'UNBAN_TRACK', trackId });
+    await refreshDashboard();
+  };
+
+  const handleResetWave = async () => {
+    await chrome.runtime.sendMessage({ type: 'RESET_WAVE' });
+    setDashboard({
+      genresTop: [],
+      genresBottom: [],
+      artistsTop: [],
+      artistsBottom: [],
+      mutedArtists: [],
+      bannedTracks: [],
+    });
+    setResetStatus('Волна сброшена');
+    window.setTimeout(() => setResetStatus(null), 4000);
+  };
+
+  const showUpdateButton = Boolean(updateCache?.hasUpdate && updateCache.latestVersion);
+
+  return (
+    <div class="pp-root">
+      {/* Accent Update Button at very top (only shown when newer release exists) */}
+      {showUpdateButton && (
+        <button type="button" class="pp-update-btn" onClick={handlePerformUpdate}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+            <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+          </svg>
+          <span>Обновить до v{updateCache!.latestVersion}</span>
+        </button>
+      )}
+
+      {/* Header with purple logo */}
+      <header class="pp-header">
+        <div class="pp-brand">
+          <img class="pp-logo" src="icons/icon-48.png" alt="ouWave" />
+          <div>
+            <h1 class="pp-title">ouWave</h1>
+            <div class="pp-sub">Моя волна для SoundCloud</div>
+          </div>
+        </div>
+      </header>
+
+      {/* Quick toggles */}
+      <section class="pp-card">
+        <div class="pp-row">
+          <div class="pp-row-text">
+            <span class="pp-label">Русификатор интерфейса SoundCloud</span>
+            <span class="pp-hint">Переводит UI без затрагивания треков и ников</span>
+          </div>
+          <label class="pp-switch">
+            <input
+              type="checkbox"
+              checked={localizerOn}
+              onChange={(e) => void handleToggleLocalizer((e.target as HTMLInputElement).checked)}
+            />
+            <span class="pp-switch-track" />
+          </label>
+        </div>
+
+        <div class="pp-row" style="padding-top:6px;border-top:1px solid var(--border);">
+          <div class="pp-row-text">
+            <span class="pp-label">Режим оптимизации ОЗУ</span>
+            <span class="pp-hint">Триммер буфера и content-visibility ленты</span>
+          </div>
+          <label class="pp-switch">
+            <input
+              type="checkbox"
+              checked={ramOptOn}
+              onChange={(e) => void handleToggleRamOpt((e.target as HTMLInputElement).checked)}
+            />
+            <span class="pp-switch-track" />
+          </label>
+        </div>
+
+        <div class="pp-mem-row">
+          <span class="pp-mem-val">
+            {trimStatus ? (
+              <strong style="color:var(--purple-1)">{trimStatus}</strong>
+            ) : memStats?.available ? (
+              <>
+                JS-память SC: <strong>{formatMb(memStats.usedJSHeapSize)}</strong>
+              </>
+            ) : (
+              'JS-память SC: Недоступно'
+            )}
+          </span>
+          <button type="button" class="pp-small-btn" onClick={() => void handleTrimNow()}>
+            Почистить сейчас
+          </button>
+        </div>
+      </section>
+
+      {/* Equalizer status card */}
+      <section class="pp-card">
+        <div class="pp-row">
+          <div class="pp-row-text">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span class="pp-label">Эквалайзер</span>
+              <span class={`pp-badge-eq ${eqSettings?.enabled ? 'on' : ''}`}>
+                {eqSettings?.enabled ? 'Вкл' : 'Выкл'}
+              </span>
+            </div>
+            <span class="pp-hint">
+              Пресет: {eqSettings ? getPresetName(eqSettings) : 'По умолчанию (Flat)'}
+            </span>
+          </div>
+          <button type="button" class="pp-small-btn sc" onClick={handleOpenSettings}>
+            Открыть в настройках SC
+          </button>
+        </div>
+      </section>
+
+      {/* Tabs: Genres | Artists | Mute */}
+      <section class="pp-card">
+        <div class="pp-tabs">
+          <button
+            type="button"
+            class={`pp-tab ${activeTab === 'genres' ? 'active' : ''}`}
+            onClick={() => setActiveTab('genres')}
+          >
+            Жанры
+          </button>
+          <button
+            type="button"
+            class={`pp-tab ${activeTab === 'artists' ? 'active' : ''}`}
+            onClick={() => setActiveTab('artists')}
+          >
+            Артисты
+          </button>
+          <button
+            type="button"
+            class={`pp-tab ${activeTab === 'mute' ? 'active' : ''}`}
+            onClick={() => setActiveTab('mute')}
+          >
+            Мьют
+          </button>
+        </div>
+
+        <div class="pp-list-wrap">
+          {activeTab === 'genres' && (
+            <>
+              <ScoreSection title="Топ-10 жанров" items={dashboard.genresTop} kind="pos" />
+              <ScoreSection title="Антитоп-10 жанров" items={dashboard.genresBottom} kind="neg" />
+              {dashboard.genresTop.length === 0 && dashboard.genresBottom.length === 0 && (
+                <div class="pp-empty">Пока нет данных. Послушайте несколько треков в «Моей волне».</div>
+              )}
+            </>
+          )}
+
+          {activeTab === 'artists' && (
+            <>
+              <ScoreSection title="Топ-10 артистов" items={dashboard.artistsTop} kind="pos" />
+              <ScoreSection title="Антитоп-10 артистов" items={dashboard.artistsBottom} kind="neg" />
+              {dashboard.artistsTop.length === 0 && dashboard.artistsBottom.length === 0 && (
+                <div class="pp-empty">Пока нет оценок артистов. Ставьте лайки или пропускайте треки.</div>
+              )}
+            </>
+          )}
+
+          {activeTab === 'mute' && (
+            <>
+              {dashboard.mutedArtists.length > 0 && (
+                <div style="display:flex;flex-direction:column;gap:5px;">
+                  <h4 class="pp-list-heading">Замьюченные артисты</h4>
+                  {dashboard.mutedArtists.map((a) => (
+                    <div key={a.artistId} class="pp-mute-item">
+                      <span class="pp-score-name" title={a.name}>
+                        {a.name} ({a.dislikes} дизл.)
+                      </span>
+                      <button
+                        type="button"
+                        class="pp-small-btn"
+                        onClick={() => void handleUnmute(a.artistId)}
+                      >
+                        Вернуть
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {dashboard.bannedTracks.length > 0 && (
+                <div style="display:flex;flex-direction:column;gap:5px;">
+                  <h4 class="pp-list-heading">Забаненные треки</h4>
+                  {dashboard.bannedTracks.map((t) => (
+                    <div key={t.trackId} class="pp-mute-item">
+                      <span class="pp-score-name" title={`${t.artist} — ${t.title}`}>
+                        {t.artist ? `${t.artist} — ${t.title}` : t.title}
+                      </span>
+                      <button
+                        type="button"
+                        class="pp-small-btn"
+                        onClick={() => void handleUnban(t.trackId)}
+                      >
+                        Вернуть
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {dashboard.mutedArtists.length === 0 && dashboard.bannedTracks.length === 0 && (
+                <div class="pp-empty">Список мьюта пуст.</div>
+              )}
+            </>
+          )}
+        </div>
+      </section>
+
+      {/* Footer: One-click reset + version */}
+      <footer class="pp-footer">
+        <button type="button" class="pp-reset-btn" onClick={() => void handleResetWave()}>
+          Сбросить волну
+        </button>
+        {resetStatus && <div class="pp-reset-status">{resetStatus}</div>}
+
+        <div class="pp-version-row">
+          <span>v{version}</span>
+          <a href={REPO_URL} target="_blank" rel="noreferrer">
+            GitHub: oulan1/ouWave
+          </a>
+        </div>
+      </footer>
+    </div>
+  );
+}

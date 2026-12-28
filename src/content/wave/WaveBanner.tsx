@@ -1,0 +1,494 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { ACTIVITY_OPTIONS, LANGUAGE_OPTIONS, MOOD_OPTIONS, SC_GENRES } from '../../shared/genres';
+import { upgradeArtworkUrl } from '../../shared/sc-api';
+import type {
+  ActivityMode,
+  LanguageFilter,
+  MoodMode,
+  ScTrack,
+  WaveFilters,
+} from '../../shared/types';
+import type { SiteTheme } from '../theme';
+import type { WavePalette } from './palette';
+
+export interface WaveBannerProps {
+  theme: SiteTheme;
+  track: ScTrack | null;
+  playing: boolean;
+  loading: boolean;
+  liked: boolean;
+  canGoBack: boolean;
+  currentTime: number;
+  duration: number;
+  buffered: number;
+  volume: number;
+  muted: boolean;
+  filters: WaveFilters;
+  palette: WavePalette;
+  statusMessage: string | null;
+  getEnergy: () => number;
+  onTogglePlay: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+  onSeek: (seconds: number) => void;
+  onVolume: (v: number) => void;
+  onToggleMute: () => void;
+  onToggleLike: () => void;
+  onDislike: () => void;
+  onChangeFilters: (next: WaveFilters) => void;
+}
+
+function formatTime(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const total = Math.floor(sec);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function navigateSpa(url: string, ev: MouseEvent): void {
+  if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0) return;
+  try {
+    const parsed = new URL(url, location.origin);
+    if (parsed.origin !== location.origin) return;
+    ev.preventDefault();
+    history.pushState({}, '', parsed.pathname + parsed.search + parsed.hash);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  } catch {
+    // Allow default navigation
+  }
+}
+
+export function WaveBanner(props: WaveBannerProps) {
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [genreQuery, setGenreQuery] = useState('');
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const phaseRef = useRef(0);
+
+  // Canvas animated wave (pauses immediately when hidden or paused!)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let rafId: number | null = null;
+    let disposed = false;
+
+    const resize = () => {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+    };
+
+    const drawFrame = () => {
+      const w = canvas.width;
+      const h = canvas.height;
+      if (w === 0 || h === 0) return;
+
+      const energy = props.playing ? props.getEnergy() : 0;
+      const boost = 1 + energy * 1.45;
+      phaseRef.current += props.playing ? 0.028 + energy * 0.03 : 0;
+      const t = phaseRef.current;
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Base soft horizontal gradient matching track artwork + SC orange
+      const bgGrad = ctx.createLinearGradient(0, 0, w, h);
+      bgGrad.addColorStop(0, props.palette.primary + '55');
+      bgGrad.addColorStop(0.5, props.palette.secondary + '44');
+      bgGrad.addColorStop(1, '#ff5500' + '55');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Three layered fluid sine waves
+      const layers = [
+        { amp: h * 0.19 * boost, freq: 0.0085, speed: 1.0, alpha: 0.34, color: props.palette.primary, yBase: h * 0.62 },
+        { amp: h * 0.15 * boost, freq: 0.012, speed: -0.75, alpha: 0.28, color: '#ff5500', yBase: h * 0.7 },
+        { amp: h * 0.12 * boost, freq: 0.016, speed: 1.35, alpha: 0.22, color: props.palette.secondary, yBase: h * 0.78 },
+      ];
+
+      for (const layer of layers) {
+        ctx.beginPath();
+        ctx.moveTo(0, h);
+        const step = Math.max(6, Math.floor(w / 90));
+        for (let x = 0; x <= w; x += step) {
+          const y =
+            layer.yBase +
+            Math.sin(x * layer.freq + t * layer.speed) * layer.amp +
+            Math.cos(x * layer.freq * 0.55 - t * layer.speed * 0.8) * (layer.amp * 0.45);
+          ctx.lineTo(x, y);
+        }
+        ctx.lineTo(w, h);
+        ctx.closePath();
+        ctx.fillStyle = layer.color;
+        ctx.globalAlpha = layer.alpha;
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    };
+
+    const tick = () => {
+      if (disposed || document.hidden || !props.playing) {
+        rafId = null;
+        return;
+      }
+      drawFrame();
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const syncAnimation = () => {
+      drawFrame();
+      if (props.playing && !document.hidden) {
+        if (rafId === null) rafId = requestAnimationFrame(tick);
+      } else if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+
+    resize();
+    syncAnimation();
+
+    const onVisibility = () => syncAnimation();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
+      resize();
+      drawFrame();
+    }) : null;
+    ro?.observe(canvas);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      disposed = true;
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [props.playing, props.palette.primary, props.palette.secondary, props.palette.accent]);
+
+  const progressPct = props.duration > 0 ? Math.min(100, (props.currentTime / props.duration) * 100) : 0;
+  const bufferPct = props.duration > 0 ? Math.min(100, (props.buffered / props.duration) * 100) : 0;
+
+  const artwork = upgradeArtworkUrl(
+    props.track?.artwork_url || props.track?.user?.avatar_url,
+    't200x200',
+  );
+
+  const visibleGenres = genreQuery.trim()
+    ? SC_GENRES.filter((g) => g.toLowerCase().includes(genreQuery.trim().toLowerCase()))
+    : SC_GENRES;
+
+  const toggleGenre = (genre: string) => {
+    const exists = props.filters.genres.includes(genre);
+    const nextGenres = exists
+      ? props.filters.genres.filter((g) => g !== genre)
+      : [...props.filters.genres, genre];
+    props.onChangeFilters({ ...props.filters, genres: nextGenres });
+  };
+
+  const handleSeekClick = (ev: MouseEvent) => {
+    const el = ev.currentTarget as HTMLElement;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || props.duration <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+    props.onSeek(ratio * props.duration);
+  };
+
+  return (
+    <div class="ow-root" data-theme={props.theme}>
+      <section class="ow-banner" aria-label="Моя волна">
+        <canvas ref={canvasRef} class="ow-canvas" />
+        <div class="ow-scrim" />
+
+        {props.statusMessage && <div class="ow-toast">{props.statusMessage}</div>}
+
+        <div class="ow-content">
+          <div class="ow-left">
+            <button
+              type="button"
+              class="ow-icon-btn"
+              title="Предыдущий трек"
+              aria-label="Предыдущий трек"
+              disabled={!props.canGoBack}
+              onClick={props.onPrev}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              class="ow-play-btn"
+              title={props.playing ? 'Пауза' : 'Запустить Мою волну'}
+              aria-label={props.playing ? 'Пауза' : 'Воспроизвести Мою волну'}
+              onClick={props.onTogglePlay}
+            >
+              {props.playing ? (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M6 5h4v14H6zm8 0h4v14h-4z" />
+                </svg>
+              ) : (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="margin-left:2px">
+                  <path d="M8 5v14l11-7z" />
+                </svg>
+              )}
+            </button>
+
+            <button
+              type="button"
+              class="ow-icon-btn"
+              title="Следующий трек"
+              aria-label="Следующий трек"
+              onClick={props.onNext}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M16 6h2v12h-2zm-10 0 8.5 6L6 18z" />
+              </svg>
+            </button>
+
+            <div class="ow-art">
+              {artwork ? (
+                <img src={artwork} alt="" loading="eager" />
+              ) : (
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="#ff5500" opacity="0.8">
+                  <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />
+                </svg>
+              )}
+            </div>
+          </div>
+
+          <div class="ow-center">
+            <div class="ow-meta-top">
+              <span class={`ow-status-dot ${props.playing ? 'playing' : ''}`} />
+              <span class="ow-badge">Моя волна</span>
+              <span class="ow-hint">
+                {props.loading
+                  ? 'Подбираю поток…'
+                  : props.track?.genre || 'Персональный поток'}
+              </span>
+            </div>
+
+            <div class="ow-track-row">
+              {props.track ? (
+                <>
+                  <a
+                    class="ow-title"
+                    href={props.track.permalink_url}
+                    onClick={(e) => navigateSpa(props.track!.permalink_url, e)}
+                    title={props.track.title}
+                  >
+                    {props.track.title}
+                  </a>
+                  <a
+                    class="ow-artist"
+                    href={props.track.user?.permalink_url || '#'}
+                    onClick={(e) => {
+                      if (props.track?.user?.permalink_url) {
+                        navigateSpa(props.track.user.permalink_url, e);
+                      }
+                    }}
+                    title={props.track.user?.username}
+                  >
+                    {props.track.user?.username}
+                  </a>
+                </>
+              ) : (
+                <span class="ow-title">Нажмите Play, чтобы запустить волну</span>
+              )}
+            </div>
+
+            <div class="ow-progress-row">
+              <span class="ow-time">{formatTime(props.currentTime)}</span>
+              <div class="ow-seek" onClick={handleSeekClick} role="slider" aria-label="Перемотка">
+                <div class="ow-seek-track">
+                  <div class="ow-seek-buffer" style={{ width: `${bufferPct}%` }} />
+                  <div class="ow-seek-fill" style={{ width: `${progressPct}%` }} />
+                </div>
+              </div>
+              <span class="ow-time">{formatTime(props.duration)}</span>
+            </div>
+          </div>
+
+          <div class="ow-right">
+            <div class="ow-volume-wrap">
+              <button
+                type="button"
+                class="ow-icon-btn"
+                title={props.muted ? 'Включить звук' : 'Выключить звук'}
+                aria-label="Громкость"
+                onClick={props.onToggleMute}
+              >
+                {props.muted || props.volume === 0 ? (
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M16.5 12A4.5 4.5 0 0 0 14 8v2.21l2.45 2.45c.03-.2.05-.41.05-.66zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z" />
+                  </svg>
+                ) : (
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" />
+                  </svg>
+                )}
+              </button>
+              <input
+                class="ow-volume-slider"
+                type="range"
+                min="0"
+                max="1"
+                step="0.02"
+                value={props.muted ? 0 : props.volume}
+                aria-label="Уровень громкости"
+                onInput={(e) => props.onVolume(Number((e.target as HTMLInputElement).value))}
+              />
+            </div>
+
+            <button
+              type="button"
+              class={`ow-icon-btn ${props.liked ? 'active' : ''}`}
+              title={props.liked ? 'Убрать лайк' : 'Нравится (синхр. с SoundCloud)'}
+              aria-label="Лайк"
+              disabled={!props.track}
+              onClick={props.onToggleLike}
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill={props.liked ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2">
+                <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              class="ow-icon-btn dislike"
+              title="Не моё (пропустить и запомнить)"
+              aria-label="Не моё"
+              disabled={!props.track}
+              onClick={props.onDislike}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              class={`ow-config-btn ${filtersOpen ? 'open' : ''}`}
+              onClick={() => setFiltersOpen((v) => !v)}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <line x1="4" y1="6" x2="20" y2="6" />
+                <line x1="4" y1="12" x2="20" y2="12" />
+                <line x1="4" y1="18" x2="20" y2="18" />
+                <circle cx="9" cy="6" r="2" fill="currentColor" />
+                <circle cx="15" cy="12" r="2" fill="currentColor" />
+                <circle cx="11" cy="18" r="2" fill="currentColor" />
+              </svg>
+              <span>Настроить волну</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {filtersOpen && (
+        <div class="ow-drawer">
+          <div class="ow-filter-row">
+            <span class="ow-filter-label">Характер</span>
+            <div class="ow-chip-group">
+              {MOOD_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  class={`ow-chip ${props.filters.mood === opt.id ? 'active' : ''}`}
+                  onClick={() =>
+                    props.onChangeFilters({ ...props.filters, mood: opt.id as MoodMode })
+                  }
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div class="ow-filter-row">
+            <span class="ow-filter-label">Под занятие</span>
+            <div class="ow-chip-group">
+              {ACTIVITY_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  class={`ow-chip ${props.filters.activity === opt.id ? 'active' : ''}`}
+                  onClick={() =>
+                    props.onChangeFilters({
+                      ...props.filters,
+                      activity: opt.id as ActivityMode,
+                    })
+                  }
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div class="ow-filter-row">
+            <span class="ow-filter-label">Язык</span>
+            <div class="ow-chip-group">
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  class={`ow-chip ${props.filters.language === opt.id ? 'active' : ''}`}
+                  onClick={() =>
+                    props.onChangeFilters({
+                      ...props.filters,
+                      language: opt.id as LanguageFilter,
+                    })
+                  }
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div class="ow-genres-head">
+              <div style="display:flex;align-items:center;gap:10px;">
+                <span class="ow-filter-label" style="min-width:auto;">
+                  Жанры ({props.filters.genres.length > 0 ? props.filters.genres.length : 'все 30'})
+                </span>
+                {props.filters.genres.length > 0 && (
+                  <button
+                    type="button"
+                    class="ow-link-reset"
+                    onClick={() => props.onChangeFilters({ ...props.filters, genres: [] })}
+                  >
+                    Сбросить жанры
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                class="ow-genre-search"
+                placeholder="Поиск жанра…"
+                value={genreQuery}
+                onInput={(e) => setGenreQuery((e.target as HTMLInputElement).value)}
+              />
+            </div>
+
+            <div class="ow-genres-grid">
+              {visibleGenres.map((genre) => (
+                <button
+                  key={genre}
+                  type="button"
+                  class={`ow-chip ${props.filters.genres.includes(genre) ? 'active' : ''}`}
+                  onClick={() => toggleGenre(genre)}
+                >
+                  {genre}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,370 @@
+import {
+  DEFAULT_WAVE_FILTERS,
+  type BannedTrackRecord,
+  type MutedArtistRecord,
+  type ScScoringState,
+  type SessionHistoryItem,
+  type TrackHistoryRecord,
+  type WaveDashboardData,
+  type WaveFilters,
+  type WeightRecord,
+} from './types';
+
+export const DB_NAME = 'ouwave_db';
+export const DB_VERSION = 1;
+export const MAX_SESSION_HISTORY = 200;
+export const WEEKLY_DECAY_FACTOR = 0.92;
+export const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+export const STORES = {
+  weightsArtists: 'weights_artists',
+  weightsGenres: 'weights_genres',
+  weightsTags: 'weights_tags',
+  trackHistory: 'track_history',
+  sessionHistory: 'session_history',
+  bannedTracks: 'banned_tracks',
+  mutedArtists: 'muted_artists',
+  settings: 'settings',
+} as const;
+
+let dbPromise: Promise<IDBDatabase> | null = null;
+
+function openDatabase(): Promise<IDBDatabase> {
+  if (dbPromise) return dbPromise;
+
+  dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORES.weightsArtists)) {
+        db.createObjectStore(STORES.weightsArtists, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(STORES.weightsGenres)) {
+        db.createObjectStore(STORES.weightsGenres, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(STORES.weightsTags)) {
+        db.createObjectStore(STORES.weightsTags, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(STORES.trackHistory)) {
+        db.createObjectStore(STORES.trackHistory, { keyPath: 'trackId' });
+      }
+      if (!db.objectStoreNames.contains(STORES.sessionHistory)) {
+        const store = db.createObjectStore(STORES.sessionHistory, {
+          keyPath: 'id',
+          autoIncrement: true,
+        });
+        store.createIndex('playedAt', 'playedAt', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORES.bannedTracks)) {
+        db.createObjectStore(STORES.bannedTracks, { keyPath: 'trackId' });
+      }
+      if (!db.objectStoreNames.contains(STORES.mutedArtists)) {
+        db.createObjectStore(STORES.mutedArtists, { keyPath: 'artistId' });
+      }
+      if (!db.objectStoreNames.contains(STORES.settings)) {
+        db.createObjectStore(STORES.settings, { keyPath: 'key' });
+      }
+    };
+
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error);
+    };
+  });
+
+  return dbPromise;
+}
+
+function reqToPromise<T>(req: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+function txComplete(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+export function resetDbConnectionForTests(): void {
+  dbPromise = null;
+}
+
+export async function getSetting<T>(key: string, fallback: T): Promise<T> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.settings, 'readonly');
+  const row = await reqToPromise<{ key: string; value: T } | undefined>(
+    tx.objectStore(STORES.settings).get(key),
+  );
+  return row ? row.value : fallback;
+}
+
+export async function setSetting<T>(key: string, value: T): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.settings, 'readwrite');
+  tx.objectStore(STORES.settings).put({ key, value });
+  await txComplete(tx);
+}
+
+export async function getWaveFilters(): Promise<WaveFilters> {
+  const saved = await getSetting<WaveFilters>('wave_filters', DEFAULT_WAVE_FILTERS);
+  return {
+    mood: saved.mood ?? 'default',
+    activity: saved.activity ?? 'none',
+    genres: Array.isArray(saved.genres) ? saved.genres : [],
+    language: saved.language ?? 'any',
+  };
+}
+
+export async function saveWaveFilters(filters: WaveFilters): Promise<void> {
+  await setSetting('wave_filters', filters);
+}
+
+export async function addWeight(
+  storeName: 'weights_artists' | 'weights_genres' | 'weights_tags',
+  key: string,
+  label: string,
+  delta: number,
+): Promise<number> {
+  if (!key || delta === 0) return 0;
+  const db = await openDatabase();
+  const tx = db.transaction(storeName, 'readwrite');
+  const store = tx.objectStore(storeName);
+  const existing = await reqToPromise<WeightRecord | undefined>(store.get(key));
+  const nextWeight = Math.round(((existing?.weight ?? 0) + delta) * 100) / 100;
+  store.put({
+    key,
+    label: label || existing?.label || key,
+    weight: nextWeight,
+    updatedAt: Date.now(),
+  } satisfies WeightRecord);
+  await txComplete(tx);
+  return nextWeight;
+}
+
+export async function upsertTrackHistory(record: TrackHistoryRecord): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.trackHistory, 'readwrite');
+  tx.objectStore(STORES.trackHistory).put(record);
+  await txComplete(tx);
+}
+
+export async function getTrackHistoryRecord(trackId: number): Promise<TrackHistoryRecord | undefined> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.trackHistory, 'readonly');
+  return reqToPromise<TrackHistoryRecord | undefined>(
+    tx.objectStore(STORES.trackHistory).get(trackId),
+  );
+}
+
+export async function banTrack(record: BannedTrackRecord): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.bannedTracks, 'readwrite');
+  tx.objectStore(STORES.bannedTracks).put(record);
+  await txComplete(tx);
+}
+
+export async function unbanTrack(trackId: number): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.bannedTracks, 'readwrite');
+  tx.objectStore(STORES.bannedTracks).delete(trackId);
+  await txComplete(tx);
+}
+
+export async function recordArtistDislike(
+  artistId: number,
+  name: string,
+  threshold = 3,
+): Promise<MutedArtistRecord> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.mutedArtists, 'readwrite');
+  const store = tx.objectStore(STORES.mutedArtists);
+  const existing = await reqToPromise<MutedArtistRecord | undefined>(store.get(artistId));
+  const dislikes = (existing?.dislikes ?? 0) + 1;
+  const muted = Boolean(existing?.muted) || dislikes >= threshold;
+  const updated: MutedArtistRecord = {
+    artistId,
+    name: name || existing?.name || String(artistId),
+    dislikes,
+    muted,
+    mutedAt: muted ? existing?.mutedAt ?? Date.now() : undefined,
+  };
+  store.put(updated);
+  await txComplete(tx);
+  return updated;
+}
+
+export async function unmuteArtist(artistId: number): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.mutedArtists, 'readwrite');
+  tx.objectStore(STORES.mutedArtists).delete(artistId);
+  await txComplete(tx);
+}
+
+export async function pushSessionHistory(item: SessionHistoryItem): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.sessionHistory, 'readwrite');
+  const store = tx.objectStore(STORES.sessionHistory);
+  store.add(item);
+
+  const count = await reqToPromise<number>(store.count());
+  if (count > MAX_SESSION_HISTORY) {
+    let toDelete = count - MAX_SESSION_HISTORY;
+    await new Promise<void>((resolve, reject) => {
+      const cursorReq = store.openCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (cursor && toDelete > 0) {
+          cursor.delete();
+          toDelete -= 1;
+          cursor.continue();
+        } else {
+          resolve();
+        }
+      };
+      cursorReq.onerror = () => reject(cursorReq.error);
+    });
+  }
+  await txComplete(tx);
+}
+
+export async function getSessionHistory(limit = MAX_SESSION_HISTORY): Promise<SessionHistoryItem[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.sessionHistory, 'readonly');
+  const all = await reqToPromise<SessionHistoryItem[]>(
+    tx.objectStore(STORES.sessionHistory).getAll(),
+  );
+  return all.sort((a, b) => b.playedAt - a.playedAt).slice(0, limit);
+}
+
+export async function applyWeeklyDecayIfDue(now = Date.now()): Promise<boolean> {
+  const lastDecayAt = await getSetting<number>('last_decay_at', 0);
+  if (lastDecayAt === 0) {
+    await setSetting('last_decay_at', now);
+    return false;
+  }
+  if (now - lastDecayAt < WEEK_MS) return false;
+
+  const db = await openDatabase();
+  const weightStores = [STORES.weightsArtists, STORES.weightsGenres, STORES.weightsTags] as const;
+  const tx = db.transaction([...weightStores, STORES.settings], 'readwrite');
+
+  for (const storeName of weightStores) {
+    const store = tx.objectStore(storeName);
+    const items = await reqToPromise<WeightRecord[]>(store.getAll());
+    for (const item of items) {
+      const decayed = Math.round(item.weight * WEEKLY_DECAY_FACTOR * 100) / 100;
+      if (Math.abs(decayed) < 0.05) {
+        store.delete(item.key);
+      } else {
+        store.put({ ...item, weight: decayed, updatedAt: now });
+      }
+    }
+  }
+  tx.objectStore(STORES.settings).put({ key: 'last_decay_at', value: now });
+  await txComplete(tx);
+  return true;
+}
+
+export async function loadScoringState(): Promise<ScScoringState> {
+  const db = await openDatabase();
+  const tx = db.transaction(
+    [
+      STORES.weightsArtists,
+      STORES.weightsGenres,
+      STORES.weightsTags,
+      STORES.trackHistory,
+      STORES.sessionHistory,
+      STORES.bannedTracks,
+      STORES.mutedArtists,
+    ],
+    'readonly',
+  );
+
+  const [artists, genres, tags, history, session, banned, muted] = await Promise.all([
+    reqToPromise<WeightRecord[]>(tx.objectStore(STORES.weightsArtists).getAll()),
+    reqToPromise<WeightRecord[]>(tx.objectStore(STORES.weightsGenres).getAll()),
+    reqToPromise<WeightRecord[]>(tx.objectStore(STORES.weightsTags).getAll()),
+    reqToPromise<TrackHistoryRecord[]>(tx.objectStore(STORES.trackHistory).getAll()),
+    reqToPromise<SessionHistoryItem[]>(tx.objectStore(STORES.sessionHistory).getAll()),
+    reqToPromise<BannedTrackRecord[]>(tx.objectStore(STORES.bannedTracks).getAll()),
+    reqToPromise<MutedArtistRecord[]>(tx.objectStore(STORES.mutedArtists).getAll()),
+  ]);
+
+  const artistWeights = new Map<number, number>();
+  for (const a of artists) {
+    const id = Number(a.key);
+    if (Number.isFinite(id)) artistWeights.set(id, a.weight);
+  }
+
+  const genreWeights = new Map<string, number>();
+  for (const g of genres) genreWeights.set(g.key, g.weight);
+
+  const tagWeights = new Map<string, number>();
+  for (const t of tags) tagWeights.set(t.key, t.weight);
+
+  const trackHistory = new Map<number, TrackHistoryRecord>();
+  const likedTrackIds = new Set<number>();
+  for (const h of history) {
+    trackHistory.set(h.trackId, h);
+    if (h.liked) likedTrackIds.add(h.trackId);
+  }
+
+  const sessionHistoryTrackIds = new Set<number>(session.map((s) => s.trackId));
+  const bannedTrackIds = new Set<number>(banned.map((b) => b.trackId));
+  const mutedArtistIds = new Set<number>(muted.filter((m) => m.muted).map((m) => m.artistId));
+
+  return {
+    artistWeights,
+    genreWeights,
+    tagWeights,
+    trackHistory,
+    bannedTrackIds,
+    mutedArtistIds,
+    likedTrackIds,
+    sessionHistoryTrackIds,
+  };
+}
+
+export async function getWaveDashboardData(): Promise<WaveDashboardData> {
+  const db = await openDatabase();
+  const tx = db.transaction(
+    [STORES.weightsGenres, STORES.weightsArtists, STORES.mutedArtists, STORES.bannedTracks],
+    'readonly',
+  );
+
+  const [genres, artists, muted, banned] = await Promise.all([
+    reqToPromise<WeightRecord[]>(tx.objectStore(STORES.weightsGenres).getAll()),
+    reqToPromise<WeightRecord[]>(tx.objectStore(STORES.weightsArtists).getAll()),
+    reqToPromise<MutedArtistRecord[]>(tx.objectStore(STORES.mutedArtists).getAll()),
+    reqToPromise<BannedTrackRecord[]>(tx.objectStore(STORES.bannedTracks).getAll()),
+  ]);
+
+  const sortDesc = (a: WeightRecord, b: WeightRecord) => b.weight - a.weight;
+  const sortAsc = (a: WeightRecord, b: WeightRecord) => a.weight - b.weight;
+
+  return {
+    genresTop: genres.filter((g) => g.weight > 0).sort(sortDesc).slice(0, 10),
+    genresBottom: genres.filter((g) => g.weight < 0).sort(sortAsc).slice(0, 10),
+    artistsTop: artists.filter((a) => a.weight > 0).sort(sortDesc).slice(0, 10),
+    artistsBottom: artists.filter((a) => a.weight < 0).sort(sortAsc).slice(0, 10),
+    mutedArtists: muted.filter((m) => m.muted).sort((a, b) => (b.mutedAt ?? 0) - (a.mutedAt ?? 0)),
+    bannedTracks: banned.sort((a, b) => b.bannedAt - a.bannedAt),
+  };
+}
+
+export async function resetAllWaveData(): Promise<void> {
+  const db = await openDatabase();
+  const storeNames = Object.values(STORES);
+  const tx = db.transaction(storeNames, 'readwrite');
+  for (const name of storeNames) {
+    tx.objectStore(name).clear();
+  }
+  await txComplete(tx);
+}

@@ -1,0 +1,208 @@
+export type MoodMode = 'default' | 'favorite' | 'unfamiliar' | 'popular' | 'niche';
+
+export type ActivityMode =
+  | 'none'
+  | 'study'
+  | 'workout'
+  | 'commute'
+  | 'chill'
+  | 'night'
+  | 'party';
+
+export type LanguageFilter = 'any' | 'ru' | 'foreign' | 'instrumental';
+
+export interface WaveFilters {
+  mood: MoodMode;
+  activity: ActivityMode;
+  genres: string[];
+  language: LanguageFilter;
+}
+
+export interface ScTranscodingFormat {
+  protocol: 'hls' | 'progressive' | string;
+  mime_type: string;
+}
+
+export interface ScTranscoding {
+  url: string;
+  preset?: string;
+  duration?: number;
+  snipped?: boolean;
+  format: ScTranscodingFormat;
+}
+
+export interface ScUser {
+  id: number;
+  username: string;
+  permalink_url?: string;
+  avatar_url?: string;
+}
+
+export interface ScTrack {
+  id: number;
+  title: string;
+  user_id: number;
+  user: ScUser;
+  genre?: string;
+  tag_list?: string;
+  description?: string;
+  duration: number;
+  policy?: string;
+  artwork_url?: string | null;
+  permalink_url: string;
+  playback_count?: number;
+  likes_count?: number;
+  reposts_count?: number;
+  comment_count?: number;
+  created_at?: string;
+  media?: {
+    transcodings: ScTranscoding[];
+  };
+}
+
+export interface ResolvedTrackStream {
+  track: ScTrack;
+  streamUrl: string;
+  protocol: 'hls' | 'progressive';
+  resolvedAt: number;
+}
+
+export interface SessionHistoryItem {
+  trackId: number;
+  title: string;
+  artist: string;
+  artistId: number;
+  artworkUrl: string;
+  permalinkUrl: string;
+  artistUrl: string;
+  duration: number;
+  playedAt: number;
+  genre?: string;
+}
+
+export interface WeightRecord {
+  key: string;
+  label: string;
+  weight: number;
+  updatedAt: number;
+}
+
+export interface TrackHistoryRecord {
+  trackId: number;
+  artistId: number;
+  genre: string;
+  playedAt: number;
+  cooldownUntil: number;
+  lastOutcome?: 'finished' | 'skip_early' | 'skip_mid' | 'skip_late' | 'dislike' | 'like';
+  disliked?: boolean;
+  liked?: boolean;
+}
+
+export interface BannedTrackRecord {
+  trackId: number;
+  title: string;
+  artist: string;
+  artistId: number;
+  bannedAt: number;
+}
+
+export interface MutedArtistRecord {
+  artistId: number;
+  name: string;
+  dislikes: number;
+  muted: boolean;
+  mutedAt?: number;
+}
+
+export interface EqualizerPreset {
+  id: string;
+  name: string;
+  bands: number[]; // 10 values in [-12, 12]
+  preamp: number; // [-12, 12]
+  custom?: boolean;
+}
+
+export interface EqualizerSettings {
+  enabled: boolean;
+  activePresetId: string;
+  bands: number[]; // 10 values in [-12, 12]
+  preamp: number; // [-12, 12]
+  customPresets: EqualizerPreset[];
+}
+
+export interface UpdateCache {
+  lastCheckedAt: number;
+  latestVersion: string | null;
+  releaseUrl: string | null;
+  zipAssetUrl: string | null;
+  hasUpdate: boolean;
+}
+
+export interface SessionInfo {
+  clientId: string | null;
+  oauthToken: string | null;
+  currentUser: ScUser | null;
+}
+
+export interface MemoryStats {
+  available: boolean;
+  usedJSHeapSize: number;
+  totalJSHeapSize: number;
+  jsHeapSizeLimit: number;
+  trackedBuffers?: number;
+}
+
+export type NativeEqStatus = 'idle' | 'connected' | 'cors-blocked' | 'unsupported';
+
+export interface ExtensionSettings {
+  localizerEnabled: boolean;
+  ramOptimizationEnabled: boolean;
+  equalizer: EqualizerSettings;
+  updateCache: UpdateCache;
+}
+
+export const STORAGE_KEYS = {
+  localizerEnabled: 'ouwave_localizer_enabled',
+  ramOptimizationEnabled: 'ouwave_ram_opt_enabled',
+  equalizer: 'ouwave_eq_settings',
+  updateCache: 'ouwave_update_cache',
+} as const;
+
+export const DEFAULT_WAVE_FILTERS: WaveFilters = {
+  mood: 'default',
+  activity: 'none',
+  genres: [],
+  language: 'any',
+};
+
+export interface ScScoringState {
+  artistWeights: Map<number, number>;
+  genreWeights: Map<string, number>;
+  tagWeights: Map<string, number>;
+  trackHistory: Map<number, TrackHistoryRecord>;
+  bannedTrackIds: Set<number>;
+  mutedArtistIds: Set<number>;
+  likedTrackIds: Set<number>;
+  sessionHistoryTrackIds: Set<number>;
+}
+
+export type RuntimeMessage =
+  | { type: 'CHECK_UPDATE'; force?: boolean }
+  | { type: 'PERFORM_UPDATE' }
+  | { type: 'OPEN_SC_SETTINGS' }
+  | { type: 'GET_SC_STATS' }
+  | { type: 'TRIM_SC_NOW' }
+  | { type: 'GET_WAVE_DASHBOARD' }
+  | { type: 'UNMUTE_ARTIST'; artistId: number }
+  | { type: 'UNBAN_TRACK'; trackId: number }
+  | { type: 'RESET_WAVE' }
+  | { type: 'GET_POPUP_STATE' };
+
+export interface WaveDashboardData {
+  genresTop: WeightRecord[];
+  genresBottom: WeightRecord[];
+  artistsTop: WeightRecord[];
+  artistsBottom: WeightRecord[];
+  mutedArtists: MutedArtistRecord[];
+  bannedTracks: BannedTrackRecord[];
+}

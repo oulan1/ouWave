@@ -1,0 +1,894 @@
+import { render } from 'preact';
+import {
+  addWeight,
+  applyWeeklyDecayIfDue,
+  banTrack,
+  getSessionHistory,
+  getSetting,
+  getTrackHistoryRecord,
+  getWaveDashboardData,
+  getWaveFilters,
+  loadScoringState,
+  pushSessionHistory,
+  recordArtistDislike,
+  resetAllWaveData,
+  saveWaveFilters,
+  setSetting,
+  unbanTrack,
+  unmuteArtist,
+  upsertTrackHistory,
+} from '../shared/db';
+import { parseTrackTags } from '../shared/filters';
+import { ACTIVITY_PROFILE, normalizeGenre } from '../shared/genres';
+import { HotHistoryCache } from '../shared/lru-history';
+import { buildWaveQueue } from '../shared/recommender';
+import {
+  fetchCharts,
+  fetchMe,
+  fetchRelatedTracks,
+  fetchUserLikes,
+  resolveTrackById,
+  resolveTrackStream,
+  searchTracks,
+  setTrackLikeRemote,
+  upgradeArtworkUrl,
+} from '../shared/sc-api';
+import {
+  scoreColdStart,
+  scoreDislike,
+  scoreLike,
+  scorePlaybackEnd,
+  scoreReplay,
+  scoreSeekBack,
+  scoreUnlike,
+} from '../shared/scoring';
+import { getStorageValues, setEqualizerSettings } from '../shared/storage';
+import { DEFAULT_EQ_SETTINGS } from '../shared/eq-presets';
+import {
+  DEFAULT_WAVE_FILTERS,
+  STORAGE_KEYS,
+  type EqualizerSettings,
+  type MemoryStats,
+  type NativeEqStatus,
+  type ResolvedTrackStream,
+  type RuntimeMessage,
+  type ScTrack,
+  type SessionHistoryItem,
+  type SessionInfo,
+  type WaveFilters,
+} from '../shared/types';
+import { DomOptimizer } from './dom-optimizer';
+import { SettingsEqualizer } from './eq/SettingsEqualizer';
+import eqCss from './eq/eq.css';
+import { SoundCloudLocalizer } from './i18n/localizer';
+import { observeSiteTheme, type SiteTheme } from './theme';
+import { WaveAudioPlayer } from './wave/audio-engine';
+import { DEFAULT_SC_PALETTE, extractArtworkPalette, type WavePalette } from './wave/palette';
+import { WaveBanner } from './wave/WaveBanner';
+import waveCss from './wave/wave.css';
+
+const WAVE_HOST_ID = 'ouwave-wave-host';
+const EQ_HOST_ID = 'ouwave-eq-host';
+
+function isWaveRoute(pathname: string): boolean {
+  return (
+    pathname === '/' ||
+    pathname === '' ||
+    pathname === '/discover' ||
+    pathname === '/discover/' ||
+    pathname === '/feed' ||
+    pathname === '/feed/'
+  );
+}
+
+function isSettingsRoute(pathname: string): boolean {
+  if (pathname.startsWith('/signin')) return false;
+  return pathname === '/settings' || pathname.startsWith('/settings/');
+}
+
+class OuWaveContentApp {
+  private theme: SiteTheme = 'dark';
+  private eqSettings: EqualizerSettings = DEFAULT_EQ_SETTINGS;
+  private nativeEqStatus: NativeEqStatus = 'idle';
+  private session: SessionInfo = { clientId: null, oauthToken: null, currentUser: null };
+  private filters: WaveFilters = { ...DEFAULT_WAVE_FILTERS };
+
+  private localizer = new SoundCloudLocalizer();
+  private domOptimizer = new DomOptimizer();
+  private player: WaveAudioPlayer | null = null;
+  private hotCache: HotHistoryCache;
+
+  private waveHost: HTMLElement | null = null;
+  private waveMountRoot: HTMLElement | null = null;
+  private eqHost: HTMLElement | null = null;
+  private eqMountRoot: HTMLElement | null = null;
+
+  // Wave playback state
+  private queue: ScTrack[] = [];
+  private currentTrack: ScTrack | null = null;
+  private currentStream: ResolvedTrackStream | null = null;
+  private currentLiked = false;
+  private currentPalette: WavePalette = DEFAULT_SC_PALETTE;
+  private playing = false;
+  private loading = false;
+  private currentTime = 0;
+  private duration = 0;
+  private buffered = 0;
+  private statusMessage: string | null = null;
+  private statusTimer: number | null = null;
+  private rewardedSeekOrReplay = false;
+  private historyCursor = -1; // -1 = live queue, 0 = most recent history item, etc.
+  private sessionHistoryList: SessionHistoryItem[] = [];
+  private recentPlayed: { artistId: number; genre: string; trackId: number }[] = [];
+  private coldStartDone = false;
+  private pendingMemoryResolver: ((s: MemoryStats) => void) | null = null;
+  private pendingTrimResolver: ((n: number) => void) | null = null;
+  private routeObserverTimer: number | null = null;
+
+  constructor() {
+    this.hotCache = new HotHistoryCache(async (trackId) => {
+      return resolveTrackById(trackId, this.session);
+    }, 3);
+  }
+
+  private postToMain(payload: Record<string, unknown>): void {
+    window.postMessage({ source: 'ouwave-content', ...payload }, location.origin);
+  }
+
+  private showStatus(msg: string, ms = 3200): void {
+    this.statusMessage = msg;
+    this.renderWave();
+    if (this.statusTimer !== null) clearTimeout(this.statusTimer);
+    this.statusTimer = window.setTimeout(() => {
+      this.statusMessage = null;
+      this.renderWave();
+    }, ms);
+  }
+
+  async init(): Promise<void> {
+    // Load initial persisted settings
+    const stored = await getStorageValues();
+    this.eqSettings = stored.equalizer;
+    this.localizer.setEnabled(stored.localizerEnabled);
+    this.domOptimizer.setEnabled(stored.ramOptimizationEnabled);
+    this.postToMain({ type: 'SET_RAM_OPT', enabled: stored.ramOptimizationEnabled });
+    this.postToMain({ type: 'SET_EQ_SETTINGS', settings: this.eqSettings });
+
+    // Load DB state
+    this.filters = await getWaveFilters();
+    this.sessionHistoryList = await getSessionHistory(200);
+    await applyWeeklyDecayIfDue();
+
+    // Observe light/dark theme
+    observeSiteTheme((nextTheme) => {
+      this.theme = nextTheme;
+      this.renderWave();
+      this.renderEq();
+    });
+
+    // Listen to MAIN world messages
+    window.addEventListener('message', (event) => this.handleMainMessage(event));
+    this.postToMain({ type: 'PING_SESSION' });
+
+    // Listen to storage changes (live sync from popup or other tabs)
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local') return;
+      if (changes[STORAGE_KEYS.localizerEnabled]) {
+        this.localizer.setEnabled(Boolean(changes[STORAGE_KEYS.localizerEnabled].newValue));
+      }
+      if (changes[STORAGE_KEYS.ramOptimizationEnabled]) {
+        const enabled = Boolean(changes[STORAGE_KEYS.ramOptimizationEnabled].newValue);
+        this.domOptimizer.setEnabled(enabled);
+        this.postToMain({ type: 'SET_RAM_OPT', enabled });
+      }
+      if (changes[STORAGE_KEYS.equalizer]?.newValue) {
+        this.eqSettings = changes[STORAGE_KEYS.equalizer].newValue as EqualizerSettings;
+        this.player?.updateEqSettings(this.eqSettings);
+        this.postToMain({ type: 'SET_EQ_SETTINGS', settings: this.eqSettings });
+        this.renderEq();
+      }
+    });
+
+    // Listen to popup/background messages
+    chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse) => {
+      void this.handleRuntimeMessage(msg).then(sendResponse);
+      return true;
+    });
+
+    // Route & DOM resilience observer for SoundCloud SPA
+    this.syncMounts();
+    const mo = new MutationObserver(() => {
+      if (this.routeObserverTimer !== null) return;
+      this.routeObserverTimer = window.setTimeout(() => {
+        this.routeObserverTimer = null;
+        this.syncMounts();
+      }, 250);
+    });
+    if (document.body) {
+      mo.observe(document.body, { childList: true, subtree: true });
+    }
+  }
+
+  private ensurePlayer(): WaveAudioPlayer {
+    if (this.player) return this.player;
+    this.player = new WaveAudioPlayer(
+      {
+        onStateChange: (s) => {
+          this.playing = s.playing;
+          this.loading = s.loading;
+          this.currentTime = s.currentTime;
+          this.duration = s.duration;
+          this.buffered = s.buffered;
+          this.renderWave();
+        },
+        onEnded: () => {
+          void this.handleTrackFinished();
+        },
+        onError: (msg) => {
+          this.showStatus(msg, 3500);
+          void this.playNext(true);
+        },
+        onSeekBack: (deltaSec) => {
+          void this.handleSeekBack(deltaSec);
+        },
+        onPrevAction: () => {
+          void this.playPrevious();
+        },
+        onNextAction: () => {
+          void this.playNext(false);
+        },
+      },
+      this.eqSettings,
+    );
+    return this.player;
+  }
+
+  private handleMainMessage(event: MessageEvent): void {
+    if (event.source !== window || event.origin !== location.origin) return;
+    const data = event.data as Record<string, unknown> | null;
+    if (!data || data.source !== 'ouwave-main') return;
+
+    switch (data.type) {
+      case 'SESSION_UPDATE': {
+        const s = data.session as SessionInfo;
+        if (s) {
+          this.session = { ...this.session, ...s };
+          void this.maybeSeedColdStart();
+        }
+        break;
+      }
+      case 'ROUTE_CHANGE':
+        this.syncMounts();
+        break;
+      case 'NATIVE_EQ_STATUS':
+        this.nativeEqStatus = (data.status as NativeEqStatus) ?? 'idle';
+        this.renderEq();
+        break;
+      case 'NATIVE_PLAYING':
+        // Mutual pause: SC native player started -> softly pause My Wave
+        if (this.playing) {
+          this.player?.pause();
+        }
+        break;
+      case 'MEMORY_STATS':
+        if (this.pendingMemoryResolver && data.stats) {
+          const resolve = this.pendingMemoryResolver;
+          this.pendingMemoryResolver = null;
+          resolve(data.stats as MemoryStats);
+        }
+        break;
+      case 'TRIM_RESULT':
+        if (this.pendingTrimResolver) {
+          const resolve = this.pendingTrimResolver;
+          this.pendingTrimResolver = null;
+          resolve(typeof data.trimmed === 'number' ? data.trimmed : 0);
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  private async handleRuntimeMessage(msg: RuntimeMessage): Promise<unknown> {
+    if (msg.type === 'GET_SC_STATS') {
+      const stats = await new Promise<MemoryStats>((resolve) => {
+        const timer = window.setTimeout(() => {
+          this.pendingMemoryResolver = null;
+          resolve({ available: false, usedJSHeapSize: 0, totalJSHeapSize: 0, jsHeapSizeLimit: 0 });
+        }, 1200);
+        this.pendingMemoryResolver = (s) => {
+          clearTimeout(timer);
+          resolve(s);
+        };
+        this.postToMain({ type: 'GET_MEMORY' });
+      });
+      return stats;
+    }
+
+    if (msg.type === 'TRIM_SC_NOW') {
+      const detachedCleaned = this.domOptimizer.cleanupDetached();
+      const trimmedBuffers = await new Promise<number>((resolve) => {
+        const timer = window.setTimeout(() => {
+          this.pendingTrimResolver = null;
+          resolve(0);
+        }, 1500);
+        this.pendingTrimResolver = (n) => {
+          clearTimeout(timer);
+          resolve(n);
+        };
+        this.postToMain({ type: 'TRIM_NOW' });
+      });
+      return { ok: true, trimmedBuffers, detachedCleaned };
+    }
+
+    if (msg.type === 'GET_WAVE_DASHBOARD') {
+      return getWaveDashboardData();
+    }
+
+    if (msg.type === 'UNMUTE_ARTIST') {
+      await unmuteArtist(msg.artistId);
+      return { ok: true };
+    }
+
+    if (msg.type === 'UNBAN_TRACK') {
+      await unbanTrack(msg.trackId);
+      return { ok: true };
+    }
+
+    if (msg.type === 'RESET_WAVE') {
+      await resetAllWaveData();
+      this.hotCache.clear();
+      this.queue = [];
+      this.recentPlayed = [];
+      this.sessionHistoryList = [];
+      this.historyCursor = -1;
+      this.currentStream = null;
+      this.filters = { ...DEFAULT_WAVE_FILTERS };
+      this.coldStartDone = false;
+      this.currentLiked = false;
+      this.showStatus('Волна сброшена', 4000);
+      this.renderWave();
+      void this.rebuildQueue();
+      return { ok: true };
+    }
+
+    return null;
+  }
+
+  private async maybeSeedColdStart(): Promise<void> {
+    if (this.coldStartDone) return;
+    if (!this.session.clientId) return;
+
+    if (this.session.oauthToken && !this.session.currentUser) {
+      const me = await fetchMe(this.session);
+      if (me) this.session.currentUser = me;
+    }
+
+    const alreadySeeded = await getSetting<boolean>('cold_start_seeded', false);
+    if (alreadySeeded) {
+      this.coldStartDone = true;
+      return;
+    }
+
+    if (!this.session.currentUser || !this.session.oauthToken) return;
+    this.coldStartDone = true;
+    await setSetting('cold_start_seeded', true);
+
+    const likes = await fetchUserLikes(this.session, 150);
+    const delta = scoreColdStart();
+    for (const track of likes) {
+      const genre = normalizeGenre(track.genre);
+      await addWeight('weights_artists', String(track.user_id), track.user?.username ?? '', delta.artistDelta);
+      await addWeight('weights_genres', genre, genre, delta.genreTagDelta);
+      for (const tag of parseTrackTags(track.tag_list).slice(0, 4)) {
+        await addWeight('weights_tags', tag, tag, delta.genreTagDelta);
+      }
+      await upsertTrackHistory({
+        trackId: track.id,
+        artistId: track.user_id,
+        genre,
+        playedAt: 0,
+        cooldownUntil: 0,
+        liked: true,
+      });
+    }
+  }
+
+  private async fetchCandidates(): Promise<ScTrack[]> {
+    const signal = this.ensurePlayer().getCurrentAbortSignal();
+    const candidates: ScTrack[] = [];
+
+    // Ensure client_id is available (passively captured from SC)
+    if (!this.session.clientId) {
+      this.postToMain({ type: 'PING_SESSION' });
+      return [];
+    }
+
+    const state = await loadScoringState();
+    const tasks: Promise<ScTrack[]>[] = [];
+
+    // Priority source: /related from liked or current track
+    const seedIds: number[] = [];
+    if (this.currentTrack) seedIds.push(this.currentTrack.id);
+    for (const id of [...state.likedTrackIds].slice(0, 3)) {
+      if (!seedIds.includes(id)) seedIds.push(id);
+    }
+    for (const seedId of seedIds.slice(0, this.filters.mood === 'favorite' ? 3 : 2)) {
+      tasks.push(fetchRelatedTracks(seedId, this.session, 30, signal));
+    }
+
+    // Charts by selected genres (or all-music)
+    if (this.filters.genres.length > 0) {
+      for (const g of this.filters.genres.slice(0, 4)) {
+        tasks.push(fetchCharts(this.session, g, 'top', 35, signal));
+        tasks.push(fetchCharts(this.session, g, 'trending', 25, signal));
+      }
+    } else {
+      tasks.push(fetchCharts(this.session, undefined, 'top', 50, signal));
+      tasks.push(fetchCharts(this.session, undefined, 'trending', 40, signal));
+    }
+
+    // Activity/language search supplement
+    if (this.filters.language === 'ru') {
+      tasks.push(searchTracks('русский', this.session, 30, this.filters.genres[0], signal));
+    } else if (this.filters.language === 'instrumental') {
+      tasks.push(searchTracks('instrumental', this.session, 30, this.filters.genres[0], signal));
+    } else if (this.filters.activity !== 'none') {
+      const tag = ACTIVITY_PROFILE[this.filters.activity].tags[0];
+      if (tag) {
+        tasks.push(searchTracks(tag, this.session, 30, this.filters.genres[0], signal));
+      }
+    }
+
+    const results = await Promise.all(tasks);
+    for (const list of results) candidates.push(...list);
+    return candidates;
+  }
+
+  private async rebuildQueue(): Promise<void> {
+    const raw = await this.fetchCandidates();
+    if (raw.length === 0) return;
+    const state = await loadScoringState();
+    const recent = this.recentPlayed.slice(-12);
+    this.queue = buildWaveQueue({
+      candidates: raw,
+      currentUserId: this.session.currentUser?.id ?? null,
+      filters: this.filters,
+      state,
+      recentTracks: recent,
+      queueSize: 25,
+    });
+    void this.preloadNextStream();
+  }
+
+  private async preloadNextStream(): Promise<void> {
+    const next = this.queue[0];
+    if (!next) return;
+    if (this.hotCache.getPreloadedNext()?.track.id === next.id) return;
+    const resolved = await resolveTrackStream(next, this.session);
+    if (resolved) {
+      this.hotCache.setPreloadedNext(resolved);
+    }
+  }
+
+  private async applyTrackWeights(
+    track: ScTrack,
+    artistDelta: number,
+    genreTagDelta: number,
+    cooldownMs = 0,
+    outcome?: 'finished' | 'skip_early' | 'skip_mid' | 'skip_late' | 'dislike' | 'like',
+    extra?: { liked?: boolean; disliked?: boolean },
+  ): Promise<void> {
+    const genre = normalizeGenre(track.genre);
+    if (artistDelta !== 0) {
+      await addWeight('weights_artists', String(track.user_id), track.user?.username ?? '', artistDelta);
+    }
+    if (genreTagDelta !== 0) {
+      await addWeight('weights_genres', genre, genre, genreTagDelta);
+      for (const tag of parseTrackTags(track.tag_list).slice(0, 5)) {
+        await addWeight('weights_tags', tag, tag, genreTagDelta);
+      }
+    }
+
+    const prev = await getTrackHistoryRecord(track.id);
+    await upsertTrackHistory({
+      trackId: track.id,
+      artistId: track.user_id,
+      genre,
+      playedAt: Date.now(),
+      cooldownUntil: cooldownMs > 0 ? Date.now() + cooldownMs : prev?.cooldownUntil ?? 0,
+      lastOutcome: outcome ?? prev?.lastOutcome,
+      liked: extra?.liked ?? prev?.liked,
+      disliked: extra?.disliked ?? prev?.disliked,
+    });
+  }
+
+  private async finalizeCurrentTrackScoring(): Promise<void> {
+    if (!this.currentTrack || !this.player) return;
+    const stats = this.player.getListenedStats();
+    const delta = scorePlaybackEnd(stats.listenedSeconds, stats.durationSeconds);
+    await this.applyTrackWeights(
+      this.currentTrack,
+      delta.artistDelta,
+      delta.genreTagDelta,
+      delta.cooldownMs,
+      delta.outcome,
+    );
+  }
+
+  private async handleSeekBack(deltaSeconds: number): Promise<void> {
+    if (!this.currentTrack) return;
+    const delta = scoreSeekBack(deltaSeconds, this.rewardedSeekOrReplay);
+    if (delta.artistDelta === 0 && delta.genreTagDelta === 0) return;
+    this.rewardedSeekOrReplay = true;
+    await this.applyTrackWeights(this.currentTrack, delta.artistDelta, delta.genreTagDelta);
+  }
+
+  private async handleTrackFinished(): Promise<void> {
+    if (this.currentTrack) {
+      await this.applyTrackWeights(this.currentTrack, 2, 1, 48 * 60 * 60 * 1000, 'finished');
+    }
+    await this.playNext(true);
+  }
+
+  private async activateStream(stream: ResolvedTrackStream, pushToHistory: boolean): Promise<void> {
+    const player = this.ensurePlayer();
+    // Mutual pause native SC player
+    this.postToMain({ type: 'PAUSE_NATIVE' });
+
+    if (pushToHistory && this.currentTrack) {
+      const prevHistItem: SessionHistoryItem = {
+        trackId: this.currentTrack.id,
+        title: this.currentTrack.title,
+        artist: this.currentTrack.user?.username ?? '',
+        artistId: this.currentTrack.user_id,
+        artworkUrl: upgradeArtworkUrl(this.currentTrack.artwork_url, 't200x200'),
+        permalinkUrl: this.currentTrack.permalink_url,
+        artistUrl: this.currentTrack.user?.permalink_url ?? '',
+        duration: this.currentTrack.duration,
+        playedAt: Date.now(),
+        genre: normalizeGenre(this.currentTrack.genre),
+      };
+      await pushSessionHistory(prevHistItem);
+      this.sessionHistoryList = [prevHistItem, ...this.sessionHistoryList].slice(0, 200);
+    }
+
+    this.currentTrack = stream.track;
+    this.currentStream = stream;
+    this.rewardedSeekOrReplay = false;
+    this.loading = true;
+
+    const hist = await getTrackHistoryRecord(stream.track.id);
+    this.currentLiked = Boolean(hist?.liked);
+    this.recentPlayed.push({
+      artistId: stream.track.user_id,
+      genre: normalizeGenre(stream.track.genre),
+      trackId: stream.track.id,
+    });
+    if (this.recentPlayed.length > 20) this.recentPlayed.shift();
+
+    this.renderWave();
+    void extractArtworkPalette(upgradeArtworkUrl(stream.track.artwork_url, 't200x200')).then((pal) => {
+      if (this.currentTrack?.id === stream.track.id) {
+        this.currentPalette = pal;
+        this.renderWave();
+      }
+    });
+
+    await player.loadStream(stream, true);
+  }
+
+  private async handleTogglePlay(): Promise<void> {
+    if (!this.currentTrack) {
+      await this.playNext(true);
+      return;
+    }
+    const player = this.ensurePlayer();
+    if (this.playing) {
+      player.pause();
+    } else {
+      // Mutual pause native SC player when resuming My Wave
+      this.postToMain({ type: 'PAUSE_NATIVE' });
+      // Reward replay if restarted near the end
+      const st = player.getListenedStats();
+      if (st.durationSeconds > 0 && player.audio.currentTime < 2 && st.maxTime > st.durationSeconds * 0.8) {
+        const d = scoreReplay(this.rewardedSeekOrReplay);
+        if (d.artistDelta > 0) {
+          this.rewardedSeekOrReplay = true;
+          await this.applyTrackWeights(this.currentTrack, d.artistDelta, d.genreTagDelta);
+        }
+      }
+      await player.play();
+    }
+  }
+
+  private async playNext(fromEnd: boolean): Promise<void> {
+    if (!fromEnd && this.currentTrack) {
+      await this.finalizeCurrentTrackScoring();
+    }
+
+    // Store current stream in hot 3-slot LRU before moving forward (zero extra network calls)
+    if (this.currentStream && this.historyCursor === -1) {
+      this.hotCache.putPrevious(this.currentStream);
+    }
+
+    // If stepping forward inside session history
+    if (this.historyCursor > 0) {
+      this.historyCursor -= 1;
+      const target = this.sessionHistoryList[this.historyCursor];
+      if (target) {
+        const resolved = await this.hotCache.resolveHistoryItem(target);
+        if (resolved) {
+          await this.activateStream(resolved, false);
+          return;
+        }
+      }
+    }
+    this.historyCursor = -1;
+
+    if (this.queue.length < 3) {
+      await this.rebuildQueue();
+    }
+
+    if (this.queue.length === 0) {
+      this.showStatus('Ожидание сессии SoundCloud… Обновите ленту или подождите секунду', 3800);
+      return;
+    }
+
+    let nextStream: ResolvedTrackStream | null = null;
+    while (this.queue.length > 0 && !nextStream) {
+      const candidate = this.queue.shift()!;
+      const preloaded = this.hotCache.consumePreloadedNext(candidate.id);
+      nextStream = preloaded ?? (await resolveTrackStream(candidate, this.session));
+    }
+
+    if (!nextStream) {
+      this.showStatus('Не удалось получить поток — обновляю очередь…', 3000);
+      await this.rebuildQueue();
+      return;
+    }
+
+    await this.activateStream(nextStream, true);
+    void this.preloadNextStream();
+  }
+
+  private async playPrevious(): Promise<void> {
+    if (this.player && this.player.audio.currentTime > 5) {
+      this.player.seekTo(0);
+      const d = scoreReplay(this.rewardedSeekOrReplay);
+      if (d.artistDelta > 0 && this.currentTrack) {
+        this.rewardedSeekOrReplay = true;
+        await this.applyTrackWeights(this.currentTrack, d.artistDelta, d.genreTagDelta);
+      }
+      return;
+    }
+
+    const nextIdx = this.historyCursor + 1;
+    const item = this.sessionHistoryList[nextIdx];
+    if (!item) return;
+
+    this.loading = true;
+    this.renderWave();
+
+    const resolved = await this.hotCache.resolveHistoryItem(item);
+    if (!resolved) {
+      this.loading = false;
+      this.showStatus('Не удалось загрузить трек из истории');
+      return;
+    }
+
+    this.historyCursor = nextIdx;
+    await this.activateStream(resolved, false);
+  }
+
+  private async handleToggleLike(): Promise<void> {
+    if (!this.currentTrack) return;
+    const nextLiked = !this.currentLiked;
+    this.currentLiked = nextLiked;
+    this.renderWave();
+
+    const remote = await setTrackLikeRemote(this.currentTrack.id, nextLiked, this.session);
+    if (remote.needsAuth) {
+      this.currentLiked = !nextLiked;
+      this.renderWave();
+      this.showStatus('Войдите в SoundCloud, чтобы синхронизировать лайки', 3500);
+      return;
+    }
+
+    const delta = nextLiked ? scoreLike() : scoreUnlike();
+    await this.applyTrackWeights(
+      this.currentTrack,
+      delta.artistDelta,
+      delta.genreTagDelta,
+      0,
+      delta.outcome,
+      { liked: nextLiked },
+    );
+    this.showStatus(nextLiked ? 'Лайк добавлен (+5 артист, +3 жанр)' : 'Лайк снят', 2400);
+  }
+
+  private async handleDislike(): Promise<void> {
+    if (!this.currentTrack) return;
+    const track = this.currentTrack;
+    const delta = scoreDislike();
+
+    await this.applyTrackWeights(track, delta.artistDelta, delta.genreTagDelta, 0, 'dislike', {
+      disliked: true,
+    });
+    await banTrack({
+      trackId: track.id,
+      title: track.title,
+      artist: track.user?.username ?? '',
+      artistId: track.user_id,
+      bannedAt: Date.now(),
+    });
+    const muteRes = await recordArtistDislike(track.user_id, track.user?.username ?? '', 3);
+
+    this.showStatus(
+      muteRes.muted
+        ? `Артист «${muteRes.name}» замьючен (3 дизлайка)`
+        : 'Трек скрыт из волны',
+      3000,
+    );
+    await this.playNext(true);
+  }
+
+  private async handleChangeFilters(next: WaveFilters): Promise<void> {
+    this.filters = next;
+    await saveWaveFilters(next);
+    this.renderWave();
+    // Rebuild queue on the fly WITHOUT interrupting current track!
+    void this.rebuildQueue();
+    this.showStatus('Очередь обновлена', 1800);
+  }
+
+  private handleEqChange = async (next: EqualizerSettings): Promise<void> => {
+    this.eqSettings = next;
+    this.player?.updateEqSettings(next);
+    this.postToMain({ type: 'SET_EQ_SETTINGS', settings: next });
+    this.renderEq();
+    await setEqualizerSettings(next);
+  };
+
+  private mountWave(): void {
+    const content = document.querySelector('#content');
+    if (!content) return;
+
+    const fluid = content.querySelector('.l-fluid-fixed');
+    const anchor = fluid ?? content.firstElementChild;
+
+    if (!this.waveHost) {
+      const host = document.createElement('div');
+      host.id = WAVE_HOST_ID;
+      const shadow = host.attachShadow({ mode: 'open' });
+      const style = document.createElement('style');
+      style.textContent = waveCss;
+      shadow.appendChild(style);
+      const mount = document.createElement('div');
+      shadow.appendChild(mount);
+      this.waveHost = host;
+      this.waveMountRoot = mount;
+    }
+
+    if (this.waveHost.parentElement !== content || (anchor && this.waveHost.nextElementSibling !== anchor)) {
+      if (anchor) {
+        content.insertBefore(this.waveHost, anchor);
+      } else {
+        content.prepend(this.waveHost);
+      }
+    }
+    this.renderWave();
+  }
+
+  private unmountWave(): void {
+    if (this.waveHost?.isConnected) {
+      this.waveHost.remove();
+    }
+  }
+
+  private mountEq(): void {
+    const container =
+      document.querySelector('#content .settings') ??
+      document.querySelector('#content .l-settings') ??
+      document.querySelector('#content .tabs__content') ??
+      document.querySelector('#content .l-fluid-fixed > .l-main') ??
+      document.querySelector('#content');
+
+    if (!container) return;
+
+    if (!this.eqHost) {
+      const host = document.createElement('div');
+      host.id = EQ_HOST_ID;
+      const shadow = host.attachShadow({ mode: 'open' });
+      const style = document.createElement('style');
+      style.textContent = eqCss;
+      shadow.appendChild(style);
+      const mount = document.createElement('div');
+      shadow.appendChild(mount);
+      this.eqHost = host;
+      this.eqMountRoot = mount;
+    }
+
+    if (this.eqHost.parentElement !== container || container.firstElementChild !== this.eqHost) {
+      container.prepend(this.eqHost);
+    }
+    this.renderEq();
+  }
+
+  private unmountEq(): void {
+    if (this.eqHost?.isConnected) {
+      this.eqHost.remove();
+    }
+  }
+
+  private syncMounts(): void {
+    const path = location.pathname;
+    if (isWaveRoute(path)) {
+      this.mountWave();
+    } else {
+      this.unmountWave();
+    }
+
+    if (isSettingsRoute(path)) {
+      this.mountEq();
+    } else {
+      this.unmountEq();
+    }
+  }
+
+  private renderWave(): void {
+    if (!this.waveMountRoot || !this.waveHost?.isConnected) return;
+    render(
+      <WaveBanner
+        theme={this.theme}
+        track={this.currentTrack}
+        playing={this.playing}
+        loading={this.loading}
+        liked={this.currentLiked}
+        canGoBack={this.sessionHistoryList.length > this.historyCursor + 1 || this.currentTime > 5}
+        currentTime={this.currentTime}
+        duration={this.duration}
+        buffered={this.buffered}
+        volume={this.player?.getVolume() ?? 0.85}
+        muted={this.player?.isMuted() ?? false}
+        filters={this.filters}
+        palette={this.currentPalette}
+        statusMessage={this.statusMessage}
+        getEnergy={() => this.player?.getEnergyLevel() ?? 0}
+        onTogglePlay={() => void this.handleTogglePlay()}
+        onPrev={() => void this.playPrevious()}
+        onNext={() => void this.playNext(false)}
+        onSeek={(sec) => this.player?.seekTo(sec)}
+        onVolume={(v) => {
+          this.ensurePlayer().setVolume(v);
+          this.renderWave();
+        }}
+        onToggleMute={() => {
+          const p = this.ensurePlayer();
+          p.setMuted(!p.isMuted());
+          this.renderWave();
+        }}
+        onToggleLike={() => void this.handleToggleLike()}
+        onDislike={() => void this.handleDislike()}
+        onChangeFilters={(f) => void this.handleChangeFilters(f)}
+      />,
+      this.waveMountRoot,
+    );
+  }
+
+  private renderEq(): void {
+    if (!this.eqMountRoot || !this.eqHost?.isConnected) return;
+    render(
+      <SettingsEqualizer
+        theme={this.theme}
+        settings={this.eqSettings}
+        nativeStatus={this.nativeEqStatus}
+        onChange={(next) => void this.handleEqChange(next)}
+      />,
+      this.eqMountRoot,
+    );
+  }
+}
+
+const app = new OuWaveContentApp();
+void app.init();

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="ouwave-purple" x1="8" y1="30" x2="120" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A855F7" />
+      <stop offset="55%" stop-color="#8B5CF6" />
+      <stop offset="100%" stop-color="#6D28D9" />
+    </linearGradient>
+  </defs>
+  <g fill="url(#ouwave-purple)">
+    <!-- Vertical equalizer bars (left) -->
+    <rect x="6" y="70" width="5.5" height="19" rx="2.75" />
+    <rect x="16" y="57" width="6" height="32" rx="3" />
+    <rect x="26.5" y="61" width="6" height="28" rx="3" />
+    <rect x="37" y="45" width="6" height="44" rx="3" />
+    <rect x="47.5" y="42" width="6" height="47" rx="3" />
+    <!-- Smooth rounded cloud (right), matching SoundCloud silhouette -->
+    <path d="M60.5 39.2C63.8 36.2 69.2 34 75.5 34C88.2 34 98.7 43.3 100.7 55.5C102.5 54.9 104.5 54.6 106.5 54.6C115.6 54.6 123 62.1 123 71.8C123 81.3 115.5 89 106 89H62C59.8 89 58 87.2 58 85V43.8C58 42.1 58.9 40.5 60.5 39.2Z" />
+  </g>
+</svg>

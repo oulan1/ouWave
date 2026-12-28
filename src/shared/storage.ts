@@ -1,0 +1,95 @@
+import { DEFAULT_EQ_SETTINGS, clampDb, normalizeBands } from './eq-presets';
+import {
+  STORAGE_KEYS,
+  type EqualizerSettings,
+  type ExtensionSettings,
+  type UpdateCache,
+} from './types';
+
+export const DEFAULT_UPDATE_CACHE: UpdateCache = {
+  lastCheckedAt: 0,
+  latestVersion: null,
+  releaseUrl: null,
+  zipAssetUrl: null,
+  hasUpdate: false,
+};
+
+export function sanitizeEqSettings(raw?: Partial<EqualizerSettings> | null): EqualizerSettings {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_EQ_SETTINGS, bands: [...DEFAULT_EQ_SETTINGS.bands], customPresets: [] };
+  }
+  const customPresets = Array.isArray(raw.customPresets)
+    ? raw.customPresets
+        .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string')
+        .map((p) => ({
+          id: p.id,
+          name: p.name.slice(0, 40),
+          bands: normalizeBands(Array.isArray(p.bands) ? p.bands : []),
+          preamp: clampDb(p.preamp ?? 0),
+          custom: true,
+        }))
+    : [];
+
+  return {
+    enabled: Boolean(raw.enabled),
+    activePresetId: typeof raw.activePresetId === 'string' ? raw.activePresetId : 'flat',
+    bands: normalizeBands(Array.isArray(raw.bands) ? raw.bands : []),
+    preamp: clampDb(raw.preamp ?? 0),
+    customPresets,
+  };
+}
+
+export async function getStorageValues(): Promise<ExtensionSettings> {
+  const raw = await chrome.storage.local.get([
+    STORAGE_KEYS.localizerEnabled,
+    STORAGE_KEYS.ramOptimizationEnabled,
+    STORAGE_KEYS.equalizer,
+    STORAGE_KEYS.updateCache,
+  ]);
+
+  return {
+    localizerEnabled:
+      typeof raw[STORAGE_KEYS.localizerEnabled] === 'boolean'
+        ? raw[STORAGE_KEYS.localizerEnabled]
+        : true, // ON by default per spec
+    ramOptimizationEnabled:
+      typeof raw[STORAGE_KEYS.ramOptimizationEnabled] === 'boolean'
+        ? raw[STORAGE_KEYS.ramOptimizationEnabled]
+        : true,
+    equalizer: sanitizeEqSettings(raw[STORAGE_KEYS.equalizer]),
+    updateCache:
+      raw[STORAGE_KEYS.updateCache] && typeof raw[STORAGE_KEYS.updateCache] === 'object'
+        ? { ...DEFAULT_UPDATE_CACHE, ...raw[STORAGE_KEYS.updateCache] }
+        : { ...DEFAULT_UPDATE_CACHE },
+  };
+}
+
+export async function setLocalizerEnabled(enabled: boolean): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.localizerEnabled]: enabled });
+}
+
+export async function setRamOptimizationEnabled(enabled: boolean): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.ramOptimizationEnabled]: enabled });
+}
+
+export async function getEqualizerSettings(): Promise<EqualizerSettings> {
+  const raw = await chrome.storage.local.get(STORAGE_KEYS.equalizer);
+  return sanitizeEqSettings(raw[STORAGE_KEYS.equalizer]);
+}
+
+export async function setEqualizerSettings(settings: EqualizerSettings): Promise<EqualizerSettings> {
+  const sanitized = sanitizeEqSettings(settings);
+  await chrome.storage.local.set({ [STORAGE_KEYS.equalizer]: sanitized });
+  return sanitized;
+}
+
+export async function getUpdateCache(): Promise<UpdateCache> {
+  const raw = await chrome.storage.local.get(STORAGE_KEYS.updateCache);
+  return raw[STORAGE_KEYS.updateCache]
+    ? { ...DEFAULT_UPDATE_CACHE, ...raw[STORAGE_KEYS.updateCache] }
+    : { ...DEFAULT_UPDATE_CACHE };
+}
+
+export async function setUpdateCache(cache: UpdateCache): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.updateCache]: cache });
+}
