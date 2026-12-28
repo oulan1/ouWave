@@ -2,18 +2,28 @@ import { useEffect, useState } from 'preact/hooks';
 import { getPresetName } from '../shared/eq-presets';
 import {
   getStorageValues,
+  setAdBlockEnabled,
   setLocalizerEnabled,
   setRamOptimizationEnabled,
 } from '../shared/storage';
 import type {
   EqualizerSettings,
+  ListeningStatsSummary,
   MemoryStats,
   UpdateCache,
   WaveDashboardData,
   WeightRecord,
 } from '../shared/types';
 
-type TabId = 'genres' | 'artists' | 'tags' | 'mute';
+type TabId = 'genres' | 'artists' | 'tags' | 'stats' | 'mute';
+
+function fmtDurationRu(sec: number): string {
+  const m = Math.floor(sec / 60);
+  if (m < 60) return `${m} мин`;
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return rem > 0 ? `${h} ч ${rem} мин` : `${h} ч`;
+}
 
 const REPO_URL = 'https://github.com/oulan1/ouWave';
 const WIN_UPDATE_CMD =
@@ -68,9 +78,12 @@ export function App() {
 
   const [localizerOn, setLocalizerOn] = useState(true);
   const [ramOptOn, setRamOptOn] = useState(true);
+  const [adBlockOn, setAdBlockOn] = useState(true);
   const [eqSettings, setEqSettings] = useState<EqualizerSettings | null>(null);
   const [updateCache, setUpdateCache] = useState<UpdateCache | null>(null);
   const [memStats, setMemStats] = useState<MemoryStats | null>(null);
+  const [stats, setStats] = useState<ListeningStatsSummary | null>(null);
+  const [statsRange, setStatsRange] = useState<'week' | 'month'>('week');
   const [trimStatus, setTrimStatus] = useState<string | null>(null);
   const [resetStatus, setResetStatus] = useState<string | null>(null);
   const [showTopGuide, setShowTopGuide] = useState(false);
@@ -91,10 +104,12 @@ export function App() {
 
   const refreshDashboard = async () => {
     try {
-      const res = (await chrome.runtime.sendMessage({
-        type: 'GET_WAVE_DASHBOARD',
-      })) as WaveDashboardData | null;
+      const [res, st] = await Promise.all([
+        chrome.runtime.sendMessage({ type: 'GET_WAVE_DASHBOARD' }) as Promise<WaveDashboardData | null>,
+        chrome.runtime.sendMessage({ type: 'GET_LISTENING_STATS' }) as Promise<ListeningStatsSummary | null>,
+      ]);
       if (res) setDashboard(res);
+      if (st) setStats(st);
     } catch {
       // Active SC tab may not be open
     }
@@ -116,6 +131,7 @@ export function App() {
       const vals = await getStorageValues();
       setLocalizerOn(vals.localizerEnabled);
       setRamOptOn(vals.ramOptimizationEnabled);
+      setAdBlockOn(vals.adBlockEnabled);
       setEqSettings(vals.equalizer);
       setUpdateCache(vals.updateCache);
 
@@ -154,6 +170,11 @@ export function App() {
   const handleToggleRamOpt = async (next: boolean) => {
     setRamOptOn(next);
     await setRamOptimizationEnabled(next);
+  };
+
+  const handleToggleAdBlock = async (next: boolean) => {
+    setAdBlockOn(next);
+    await setAdBlockEnabled(next);
   };
 
   const handleTrimNow = async () => {
@@ -313,6 +334,21 @@ export function App() {
 
         <div class="pp-row" style="padding-top:6px;border-top:1px solid var(--border);">
           <div class="pp-row-text">
+            <span class="pp-label">Блокировка рекламы и промо SC</span>
+            <span class="pp-hint">Скрывает баннеры, Pro-промо и рекламные посты</span>
+          </div>
+          <label class="pp-switch">
+            <input
+              type="checkbox"
+              checked={adBlockOn}
+              onChange={(e) => void handleToggleAdBlock((e.target as HTMLInputElement).checked)}
+            />
+            <span class="pp-switch-track" />
+          </label>
+        </div>
+
+        <div class="pp-row" style="padding-top:6px;border-top:1px solid var(--border);">
+          <div class="pp-row-text">
             <span class="pp-label">Режим оптимизации ОЗУ</span>
             <span class="pp-hint">Триммер буфера и content-visibility ленты</span>
           </div>
@@ -390,6 +426,13 @@ export function App() {
           </button>
           <button
             type="button"
+            class={`pp-tab ${activeTab === 'stats' ? 'active' : ''}`}
+            onClick={() => setActiveTab('stats')}
+          >
+            Стат.
+          </button>
+          <button
+            type="button"
             class={`pp-tab ${activeTab === 'mute' ? 'active' : ''}`}
             onClick={() => setActiveTab('mute')}
           >
@@ -435,6 +478,104 @@ export function App() {
               )}
             </>
           )}
+
+          {activeTab === 'stats' && (() => {
+            const p = stats ? stats[statsRange] : null;
+            const maxH = p ? Math.max(...p.hourlySeconds, 1) : 1;
+            return (
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                <div class="pp-stats-pills">
+                  <button
+                    type="button"
+                    class={`pp-small-btn ${statsRange === 'week' ? 'sc' : ''}`}
+                    onClick={() => setStatsRange('week')}
+                  >
+                    Неделя
+                  </button>
+                  <button
+                    type="button"
+                    class={`pp-small-btn ${statsRange === 'month' ? 'sc' : ''}`}
+                    onClick={() => setStatsRange('month')}
+                  >
+                    Месяц
+                  </button>
+                </div>
+
+                {!p || p.trackCount === 0 ? (
+                  <div class="pp-empty">Пока нет статистики за этот период.</div>
+                ) : (
+                  <>
+                    <div class="pp-stats-grid">
+                      <div class="pp-stat-box">
+                        <div class="pp-stat-val">{fmtDurationRu(p.totalSeconds)}</div>
+                        <div class="pp-stat-lbl">Время</div>
+                      </div>
+                      <div class="pp-stat-box">
+                        <div class="pp-stat-val">{p.trackCount}</div>
+                        <div class="pp-stat-lbl">Треков</div>
+                      </div>
+                      <div class="pp-stat-box">
+                        <div class="pp-stat-val">
+                          {p.favoriteHour !== null
+                            ? `${String(p.favoriteHour).padStart(2, '0')}:00`
+                            : '—'}
+                        </div>
+                        <div class="pp-stat-lbl">Пик час</div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <h4 class="pp-list-heading">Активность по часам</h4>
+                      <div class="pp-hours-chart">
+                        {p.hourlySeconds.map((sec, h) => {
+                          const pct = Math.max(4, Math.round((sec / maxH) * 100));
+                          return (
+                            <div
+                              key={h}
+                              class={`pp-hour-bar ${h === p.favoriteHour && sec > 0 ? 'peak' : ''}`}
+                              style={{ height: `${sec > 0 ? pct : 4}%` }}
+                              title={`${String(h).padStart(2, '0')}:00 — ${fmtDurationRu(sec)}`}
+                            />
+                          );
+                        })}
+                      </div>
+                      <div class="pp-hours-axis">
+                        <span>00</span>
+                        <span>06</span>
+                        <span>12</span>
+                        <span>18</span>
+                        <span>23</span>
+                      </div>
+                    </div>
+
+                    {p.topGenres.length > 0 && (
+                      <div style="display:flex;flex-direction:column;gap:4px;">
+                        <h4 class="pp-list-heading">Топ жанров по времени</h4>
+                        {p.topGenres.map((g) => (
+                          <div key={g.label} class="pp-score-meta">
+                            <span class="pp-score-name">{g.label}</span>
+                            <span class="pp-hint">{fmtDurationRu(g.seconds)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {p.topArtists.length > 0 && (
+                      <div style="display:flex;flex-direction:column;gap:4px;">
+                        <h4 class="pp-list-heading">Топ артистов по времени</h4>
+                        {p.topArtists.map((a) => (
+                          <div key={a.label} class="pp-score-meta">
+                            <span class="pp-score-name">{a.label}</span>
+                            <span class="pp-hint">{fmtDurationRu(a.seconds)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })()}
 
           {activeTab === 'mute' && (
             <>

@@ -2,7 +2,13 @@ import Hls from 'hls.js';
 import { EqualizerAudioEngine } from '../../shared/eq-engine';
 import { DEFAULT_EQ_SETTINGS } from '../../shared/eq-presets';
 import { upgradeArtworkUrl } from '../../shared/sc-api';
-import type { EqualizerSettings, ResolvedTrackStream } from '../../shared/types';
+import { clampPlaybackRate, clampReverbMix } from '../../shared/stats';
+import {
+  DEFAULT_WAVE_FX,
+  type EqualizerSettings,
+  type ResolvedTrackStream,
+  type WaveAudioFx,
+} from '../../shared/types';
 
 export interface WaveAudioCallbacks {
   onStateChange: (state: {
@@ -37,6 +43,7 @@ export class WaveAudioPlayer {
   private lastTickTime: number | null = null;
   private volume = 0.7;
   private muted = false;
+  private fx: WaveAudioFx = { ...DEFAULT_WAVE_FX };
 
   constructor(callbacks: WaveAudioCallbacks, initialEq: EqualizerSettings, initialVolume = 0.7) {
     this.callbacks = callbacks;
@@ -180,10 +187,39 @@ export class WaveAudioPlayer {
         this.eqEngine.attachMediaElement(this.audio);
       }
       this.eqEngine.applySettings(this.eqSettings);
+      this.eqEngine.setReverbMix(this.fx.reverbMix);
       this.audioReactive = true;
     } catch {
       this.audioReactive = false;
     }
+  }
+
+  applyAudioFx(next: WaveAudioFx): void {
+    this.fx = {
+      ...next,
+      playbackRate: clampPlaybackRate(next.playbackRate),
+      reverbMix: clampReverbMix(next.reverbMix),
+    };
+    this.applyPlaybackRateToElement();
+    if (this.eqEngine) {
+      this.eqEngine.setReverbMix(this.fx.reverbMix);
+    }
+  }
+
+  private applyPlaybackRateToElement(): void {
+    const el = this.audio as HTMLAudioElement & {
+      preservesPitch?: boolean;
+      webkitPreservesPitch?: boolean;
+      mozPreservesPitch?: boolean;
+    };
+    el.preservesPitch = this.fx.preservesPitch;
+    if ('webkitPreservesPitch' in el) el.webkitPreservesPitch = this.fx.preservesPitch;
+    if ('mozPreservesPitch' in el) el.mozPreservesPitch = this.fx.preservesPitch;
+    el.playbackRate = this.fx.playbackRate;
+  }
+
+  getAudioFx(): WaveAudioFx {
+    return this.fx;
   }
 
   updateEqSettings(settings: EqualizerSettings): void {
@@ -314,6 +350,7 @@ export class WaveAudioPlayer {
     if (!disableCors) {
       this.ensureEqAttached();
     }
+    this.applyPlaybackRateToElement();
 
     if (autoplay) {
       await this.play();

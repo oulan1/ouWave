@@ -43,6 +43,7 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
   const raw = await chrome.storage.local.get([
     STORAGE_KEYS.localizerEnabled,
     STORAGE_KEYS.ramOptimizationEnabled,
+    STORAGE_KEYS.adBlockEnabled,
     STORAGE_KEYS.equalizer,
     STORAGE_KEYS.updateCache,
   ]);
@@ -55,6 +56,10 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
     ramOptimizationEnabled:
       typeof raw[STORAGE_KEYS.ramOptimizationEnabled] === 'boolean'
         ? raw[STORAGE_KEYS.ramOptimizationEnabled]
+        : true,
+    adBlockEnabled:
+      typeof raw[STORAGE_KEYS.adBlockEnabled] === 'boolean'
+        ? raw[STORAGE_KEYS.adBlockEnabled]
         : true,
     equalizer: sanitizeEqSettings(raw[STORAGE_KEYS.equalizer]),
     updateCache:
@@ -70,6 +75,10 @@ export async function setLocalizerEnabled(enabled: boolean): Promise<void> {
 
 export async function setRamOptimizationEnabled(enabled: boolean): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEYS.ramOptimizationEnabled]: enabled });
+}
+
+export async function setAdBlockEnabled(enabled: boolean): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.adBlockEnabled]: enabled });
 }
 
 export async function getEqualizerSettings(): Promise<EqualizerSettings> {

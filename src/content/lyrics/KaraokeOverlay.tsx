@@ -12,6 +12,11 @@ export interface KaraokeOverlayProps {
   lyrics: ParsedLyrics | null;
   loading: boolean;
   currentTime: number;
+  duration?: number;
+  playing?: boolean;
+  onTogglePlay?: () => void;
+  onPrev?: () => void;
+  onNext?: () => void;
   onSeek: (sec: number) => void;
   onClose: () => void;
 }
@@ -22,8 +27,15 @@ const MODE_LABELS = {
   plain: 'Текст без синхр.',
 } as const;
 
+function fmtSec(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const s = Math.floor(sec);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
 export function KaraokeOverlay(props: KaraokeOverlayProps) {
-  const [fontSize, setFontSize] = useState(24);
+  const [fullscreen, setFullscreen] = useState(true); // Apple Music fullscreen by default!
+  const [fontSize, setFontSize] = useState(32);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLDivElement | null>(null);
   const lastScrolledLineRef = useRef<number>(-1);
@@ -59,16 +71,29 @@ export function KaraokeOverlay(props: KaraokeOverlayProps) {
 
   if (!props.open) return null;
 
+  const effectiveSize = fullscreen ? fontSize : Math.max(18, fontSize - 6);
+  const pct =
+    props.duration && props.duration > 0
+      ? Math.max(0, Math.min(100, (props.currentTime / props.duration) * 100))
+      : 0;
+
   return (
     <div
-      class="kr-backdrop"
+      class={`kr-backdrop ${fullscreen ? 'fullscreen' : ''}`}
       data-theme={props.theme}
       onClick={(ev) => {
         if (ev.target === ev.currentTarget) props.onClose();
       }}
     >
+      {fullscreen && props.artworkUrl && (
+        <div
+          class="kr-fs-bg"
+          style={{ backgroundImage: `url("${props.artworkUrl}")` }}
+        />
+      )}
+
       <div
-        class="kr-panel"
+        class={`kr-panel ${fullscreen ? 'fullscreen' : ''}`}
         style={{ '--kr-glow-color': `${props.accentColor}44` } as Record<string, string>}
       >
         <div class="kr-glow" />
@@ -91,8 +116,16 @@ export function KaraokeOverlay(props: KaraokeOverlayProps) {
             <button
               type="button"
               class="kr-btn"
+              title={fullscreen ? 'Компактный режим' : 'Во весь экран (Apple Music)'}
+              onClick={() => setFullscreen((v) => !v)}
+            >
+              {fullscreen ? 'Компакт' : '⛶'}
+            </button>
+            <button
+              type="button"
+              class="kr-btn"
               title="Уменьшить шрифт"
-              onClick={() => setFontSize((s) => Math.max(16, s - 2))}
+              onClick={() => setFontSize((s) => Math.max(20, s - 2))}
             >
               A−
             </button>
@@ -100,7 +133,7 @@ export function KaraokeOverlay(props: KaraokeOverlayProps) {
               type="button"
               class="kr-btn"
               title="Увеличить шрифт"
-              onClick={() => setFontSize((s) => Math.min(36, s + 2))}
+              onClick={() => setFontSize((s) => Math.min(48, s + 2))}
             >
               A+
             </button>
@@ -137,7 +170,7 @@ export function KaraokeOverlay(props: KaraokeOverlayProps) {
                   key={idx}
                   ref={isActive ? activeLineRef : undefined}
                   class={`kr-line synced ${isActive ? 'active' : isPast ? 'past' : ''}`}
-                  style={{ fontSize: `${fontSize}px` }}
+                  style={{ fontSize: `${effectiveSize}px` }}
                   onClick={() => props.onSeek(line.time)}
                   title="Нажмите, чтобы перемотать к этой строке"
                 >
@@ -160,11 +193,49 @@ export function KaraokeOverlay(props: KaraokeOverlayProps) {
         </div>
 
         <footer class="kr-footer">
-          <span>
-            {props.lyrics && props.lyrics.mode !== 'plain'
-              ? 'Нажмите на любую строку, чтобы перемотать'
-              : 'Источник текстов'}
-          </span>
+          {props.duration && props.duration > 0 ? (
+            <div class="kr-mini-controls">
+              {props.onPrev && (
+                <button type="button" class="kr-btn" onClick={props.onPrev} title="Предыдущий">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+                </button>
+              )}
+              {props.onTogglePlay && (
+                <button type="button" class="kr-btn kr-play" onClick={props.onTogglePlay} title="Пуск / Пауза">
+                  {props.playing ? (
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+                  ) : (
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                  )}
+                </button>
+              )}
+              {props.onNext && (
+                <button type="button" class="kr-btn" onClick={props.onNext} title="Следующий">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zm-10 0 8.5 6L6 18z"/></svg>
+                </button>
+              )}
+              <span class="kr-time">{fmtSec(props.currentTime)}</span>
+              <div
+                class="kr-progress"
+                onClick={(e) => {
+                  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                  if (r.width > 0 && props.duration) {
+                    const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+                    props.onSeek(ratio * props.duration);
+                  }
+                }}
+              >
+                <div class="kr-progress-fill" style={{ width: `${pct}%` }} />
+              </div>
+              <span class="kr-time">{fmtSec(props.duration)}</span>
+            </div>
+          ) : (
+            <span>
+              {props.lyrics && props.lyrics.mode !== 'plain'
+                ? 'Нажмите на любую строку, чтобы перемотать'
+                : 'Источник текстов'}
+            </span>
+          )}
           <a href="https://lrclib.net" target="_blank" rel="noreferrer">
             lrclib.net
           </a>

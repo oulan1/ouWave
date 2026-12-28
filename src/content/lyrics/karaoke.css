@@ -282,3 +282,87 @@
 .kr-footer a:hover {
   text-decoration: underline;
 }
+
+/* Apple Music–style Fullscreen Karaoke Mode */
+.kr-backdrop.fullscreen {
+  padding: 0;
+  background: #09090d;
+}
+
+.kr-fs-bg {
+  position: fixed;
+  inset: -60px;
+  background-size: cover;
+  background-position: center;
+  filter: blur(76px) saturate(1.5) brightness(0.38);
+  transform: scale(1.22);
+  pointer-events: none;
+  z-index: 0;
+  animation: kr-ambient 18s ease-in-out infinite alternate;
+}
+
+@keyframes kr-ambient {
+  from { transform: scale(1.18) rotate(-1.5deg); }
+  to { transform: scale(1.3) rotate(1.5deg); }
+}
+
+.kr-panel.fullscreen {
+  width: 100vw;
+  height: 100vh;
+  border-radius: 0;
+  border: none;
+  background: rgba(10, 10, 14, 0.28);
+  box-shadow: none;
+  z-index: 1;
+}
+
+.kr-panel.fullscreen .kr-body {
+  padding: 56px max(48px, 14vw) 96px max(48px, 14vw);
+  gap: 20px;
+}
+
+.kr-panel.fullscreen .kr-header,
+.kr-panel.fullscreen .kr-footer {
+  background: rgba(10, 10, 14, 0.25);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  padding-left: max(28px, 6vw);
+  padding-right: max(28px, 6vw);
+}
+
+.kr-mini-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  max-width: 580px;
+}
+
+.kr-play {
+  background: var(--kr-accent) !important;
+  border-color: var(--kr-accent) !important;
+  color: #fff !important;
+}
+
+.kr-time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+  min-width: 34px;
+  text-align: center;
+}
+
+.kr-progress {
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.kr-progress-fill {
+  height: 100%;
+  background: var(--kr-accent);
+  border-radius: 999px;
+}

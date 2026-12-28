@@ -1,7 +1,10 @@
 import { isDisplayableGenre } from './genres';
+import { computeListeningStats } from './stats';
 import {
   DEFAULT_WAVE_FILTERS,
   type BannedTrackRecord,
+  type ListenEventRecord,
+  type ListeningStatsSummary,
   type MutedArtistRecord,
   type ScScoringState,
   type SessionHistoryItem,
@@ -12,10 +15,11 @@ import {
 } from './types';
 
 export const DB_NAME = 'ouwave_db';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 export const MAX_SESSION_HISTORY = 200;
 export const WEEKLY_DECAY_FACTOR = 0.92;
 export const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const RETENTION_35D_MS = 35 * 24 * 60 * 60 * 1000;
 
 export const STORES = {
   weightsArtists: 'weights_artists',
@@ -26,6 +30,7 @@ export const STORES = {
   bannedTracks: 'banned_tracks',
   mutedArtists: 'muted_artists',
   settings: 'settings',
+  listenEvents: 'listen_events',
 } as const;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -65,6 +70,13 @@ function openDatabase(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORES.settings)) {
         db.createObjectStore(STORES.settings, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(STORES.listenEvents)) {
+        const le = db.createObjectStore(STORES.listenEvents, {
+          keyPath: 'id',
+          autoIncrement: true,
+        });
+        le.createIndex('ts', 'ts', { unique: false });
       }
     };
 
@@ -451,6 +463,53 @@ export async function getWaveDashboardData(): Promise<WaveDashboardData> {
     mutedArtists: muted.filter((m) => m.muted).sort((a, b) => (b.mutedAt ?? 0) - (a.mutedAt ?? 0)),
     bannedTracks: banned.sort((a, b) => b.bannedAt - a.bannedAt),
   };
+}
+
+export async function recordListenEvent(
+  event: Omit<ListenEventRecord, 'id' | 'ts' | 'hour'> & { ts?: number },
+): Promise<void> {
+  if (!Number.isFinite(event.seconds) || event.seconds < 5) return;
+  const ts = event.ts ?? Date.now();
+  const row: ListenEventRecord = {
+    ts,
+    hour: new Date(ts).getHours(),
+    seconds: Math.round(event.seconds),
+    artist: event.artist,
+    genre: event.genre,
+    source: event.source,
+  };
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.listenEvents, 'readwrite');
+  const store = tx.objectStore(STORES.listenEvents);
+  store.add(row);
+
+  // Lazy prune events older than 35 days so IndexedDB stays tiny
+  const cutoff = ts - RETENTION_35D_MS;
+  const idx = store.index('ts');
+  const range = IDBKeyRange.upperBound(cutoff);
+  await new Promise<void>((resolve) => {
+    const req = idx.openCursor(range);
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (cursor) {
+        cursor.delete();
+        cursor.continue();
+      } else {
+        resolve();
+      }
+    };
+    req.onerror = () => resolve();
+  });
+  await txComplete(tx);
+}
+
+export async function getListeningStatsSummary(now = Date.now()): Promise<ListeningStatsSummary> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.listenEvents, 'readonly');
+  const all = await reqToPromise<ListenEventRecord[]>(
+    tx.objectStore(STORES.listenEvents).getAll(),
+  );
+  return computeListeningStats(all, now);
 }
 
 export async function resetAllWaveData(): Promise<void> {

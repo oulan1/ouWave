@@ -22,10 +22,12 @@ export interface TrackPageHandlers {
   onSeek: (sec: number) => void;
   onToggleLike: () => void;
   onOpenLyrics: () => void;
+  onTogglePip?: () => void;
   onInteraction: (label: string) => void;
 }
 
 const LYRICS_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 11h12M4 16h8"/><circle cx="18" cy="16" r="2.2" fill="currentColor" stroke="none"/></svg>`;
+const PIP_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="11" width="9" height="7" rx="1" fill="currentColor" stroke="none"/></svg>`;
 const TIME_LEAF_RE = /^\d{1,2}:\d{2}$/;
 
 const TRACK_SYNC_CSS = `
@@ -174,6 +176,7 @@ export class TrackPageSync {
   private origTimeText = '0:00';
   private lyricsBtn: HTMLButtonElement | null = null;
   private bottomLyricsBtn: HTMLButtonElement | null = null;
+  private bottomPipBtn: HTMLButtonElement | null = null;
 
   constructor(handlers: TrackPageHandlers) {
     this.handlers = handlers;
@@ -513,6 +516,41 @@ export class TrackPageSync {
       } else {
         bar.appendChild(this.bottomLyricsBtn);
       }
+    }
+  }
+
+  /** Injects compact PiP mini-player button into the bottom `.playControls__elements` bar */
+  syncBottomPipButton(show: boolean): void {
+    if (!this.handlers.onTogglePip) return;
+    ensureStyleInDoc(document);
+    if (!show) {
+      this.bottomPipBtn?.remove();
+      this.bottomPipBtn = null;
+      return;
+    }
+
+    const bar = document.querySelector<HTMLElement>('.playControls__elements');
+    if (!bar) return;
+
+    if (!this.bottomPipBtn) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ouwave-lyrics-circle bottom';
+      btn.title = 'Картинка-в-картинке (поверх всех окон)';
+      btn.setAttribute('aria-label', 'Картинка-в-картинке');
+      btn.innerHTML = PIP_SVG;
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.handlers.onTogglePip?.();
+      });
+      this.bottomPipBtn = btn;
+    }
+
+    if (this.bottomPipBtn.parentElement !== bar) {
+      const anchor = this.bottomLyricsBtn?.nextSibling ?? bar.querySelector('.playControls__soundBadge')?.nextSibling;
+      if (anchor) bar.insertBefore(this.bottomPipBtn, anchor);
+      else bar.appendChild(this.bottomPipBtn);
     }
   }
 

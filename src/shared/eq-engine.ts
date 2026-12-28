@@ -14,6 +14,9 @@ export class EqualizerAudioEngine {
   readonly filters: BiquadFilterNode[];
   readonly preampGain: GainNode;
   readonly limiter: DynamicsCompressorNode;
+  readonly dryGain: GainNode;
+  readonly wetGain: GainNode;
+  readonly convolver: ConvolverNode;
   readonly analyser: AnalyserNode;
 
   private connectedSources = new WeakSet<HTMLMediaElement>();
@@ -57,18 +60,30 @@ export class EqualizerAudioEngine {
     this.limiter.attack.value = 0.003;
     this.limiter.release.value = 0.15;
 
+    // Procedural stereo impulse response for Slowed + Reverb (zero external files!)
+    this.convolver = this.context.createConvolver();
+    this.convolver.buffer = this.createReverbImpulse(2.6, 2.8);
+    this.dryGain = this.context.createGain();
+    this.dryGain.gain.value = 1;
+    this.wetGain = this.context.createGain();
+    this.wetGain.gain.value = 0;
+
     this.analyser = this.context.createAnalyser();
     this.analyser.fftSize = 256;
     this.analyser.smoothingTimeConstant = 0.86;
     this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
 
-    // Wire chain
+    // Wire chain: filters -> preamp -> limiter -> (dry + convolver wet) -> analyser -> destination
     for (let i = 0; i < this.filters.length - 1; i += 1) {
       this.filters[i].connect(this.filters[i + 1]);
     }
     this.filters[this.filters.length - 1].connect(this.preampGain);
     this.preampGain.connect(this.limiter);
-    this.limiter.connect(this.analyser);
+    this.limiter.connect(this.dryGain);
+    this.limiter.connect(this.convolver);
+    this.convolver.connect(this.wetGain);
+    this.dryGain.connect(this.analyser);
+    this.wetGain.connect(this.analyser);
     this.analyser.connect(this.context.destination);
 
     this.applySettings(initialSettings, true);
@@ -121,6 +136,29 @@ export class EqualizerAudioEngine {
       this.preampGain.gain.cancelScheduledValues(now);
       this.preampGain.gain.setTargetAtTime(targetPreamp, now, tc);
     }
+  }
+
+  private createReverbImpulse(durationSec: number, decay: number): AudioBuffer {
+    const rate = this.context.sampleRate;
+    const length = Math.max(1, Math.floor(rate * durationSec));
+    const impulse = this.context.createBuffer(2, length, rate);
+    for (let ch = 0; ch < 2; ch += 1) {
+      const data = impulse.getChannelData(ch);
+      for (let i = 0; i < length; i += 1) {
+        const env = Math.pow(1 - i / length, decay);
+        data[i] = (Math.random() * 2 - 1) * env * 0.65;
+      }
+    }
+    return impulse;
+  }
+
+  setReverbMix(mix: number): void {
+    const clamped = Math.max(0, Math.min(0.6, mix));
+    const now = this.context.currentTime;
+    this.wetGain.gain.cancelScheduledValues(now);
+    this.dryGain.gain.cancelScheduledValues(now);
+    this.wetGain.gain.setTargetAtTime(clamped, now, 0.03);
+    this.dryGain.gain.setTargetAtTime(1 - clamped * 0.32, now, 0.03);
   }
 
   getSettings(): EqualizerSettings {

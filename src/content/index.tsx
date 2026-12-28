@@ -3,6 +3,7 @@ import {
   addWeight,
   applyWeeklyDecayIfDue,
   banTrack,
+  getListeningStatsSummary,
   getSessionHistory,
   getSetting,
   getTrackHistoryRecord,
@@ -11,6 +12,7 @@ import {
   loadScoringState,
   pushSessionHistory,
   recordArtistDislike,
+  recordListenEvent,
   resetAllWaveData,
   runV101WeightCleanup,
   runV103ColdStartBoost,
@@ -49,6 +51,7 @@ import { getStorageValues, setEqualizerSettings } from '../shared/storage';
 import { DEFAULT_EQ_SETTINGS } from '../shared/eq-presets';
 import {
   DEFAULT_WAVE_FILTERS,
+  DEFAULT_WAVE_FX,
   STORAGE_KEYS,
   type EqualizerSettings,
   type MemoryStats,
@@ -58,9 +61,11 @@ import {
   type ScTrack,
   type SessionHistoryItem,
   type SessionInfo,
+  type WaveAudioFx,
   type WaveFilters,
 } from '../shared/types';
-import { fetchLrclibLyrics, type ParsedLyrics } from '../shared/lyrics';
+import { fetchLrclibLyrics, findActiveLyricIndex, type ParsedLyrics } from '../shared/lyrics';
+import { SoundCloudAdBlocker } from './ad-blocker';
 import { DomOptimizer } from './dom-optimizer';
 import { SettingsEqualizer } from './eq/SettingsEqualizer';
 import eqCss from './eq/eq.css';
@@ -70,6 +75,7 @@ import { observeSiteTheme, type SiteTheme } from './theme';
 import { WaveAudioPlayer } from './wave/audio-engine';
 import { BottomPlayerSync, readSoundCloudVolume } from './wave/bottom-player-sync';
 import { DEFAULT_SC_PALETTE, extractArtworkPalette, type WavePalette } from './wave/palette';
+import { PipMiniPlayer } from './wave/pip-player';
 import {
   TrackPageSync,
   readBottomPlayerMeta,
@@ -121,6 +127,9 @@ class OuWaveContentApp {
   private filters: WaveFilters = { ...DEFAULT_WAVE_FILTERS };
 
   private domOptimizer = new DomOptimizer();
+  private adBlocker = new SoundCloudAdBlocker();
+  private pipPlayer: PipMiniPlayer;
+  private audioFx: WaveAudioFx = { ...DEFAULT_WAVE_FX };
   private player: WaveAudioPlayer | null = null;
   private hotCache: HotHistoryCache;
 
@@ -238,8 +247,37 @@ class OuWaveContentApp {
         }
       },
       onOpenLyrics: () => void this.openLyricsFromContext(),
+      onTogglePip: () => void this.handleTogglePip(),
       onInteraction: (label) => {
         if (this.waveOwnsBottomBar) this.triggerBottomSyncFeedback(label);
+      },
+    });
+    this.pipPlayer = new PipMiniPlayer({
+      onTogglePlay: () => {
+        if (this.waveOwnsBottomBar) void this.handleTogglePlay();
+        else document.querySelector<HTMLButtonElement>('.playControls .playControl')?.click();
+      },
+      onPrev: () => {
+        if (this.waveOwnsBottomBar) void this.playPrevious();
+        else document.querySelector<HTMLButtonElement>('.playControls .skipControl__previous')?.click();
+      },
+      onNext: () => {
+        if (this.waveOwnsBottomBar) void this.playNext(false);
+        else document.querySelector<HTMLButtonElement>('.playControls .skipControl__next')?.click();
+      },
+      onSeek: (sec) => {
+        if (this.waveOwnsBottomBar) this.player?.seekTo(sec);
+        else {
+          this.postToMain({ type: 'SEEK_NATIVE', seconds: sec });
+          this.nativeKaraokeTime = sec;
+        }
+      },
+      onToggleLike: () => {
+        if (this.waveOwnsBottomBar) void this.handleToggleLike();
+        else document.querySelector<HTMLButtonElement>('.playControls .playbackSoundBadge__like')?.click();
+      },
+      onDislike: () => {
+        if (this.waveOwnsBottomBar) void this.handleDislike();
       },
     });
   }
@@ -273,6 +311,7 @@ class OuWaveContentApp {
     const stored = await getStorageValues();
     this.eqSettings = stored.equalizer;
     this.domOptimizer.setEnabled(stored.ramOptimizationEnabled);
+    this.adBlocker.setEnabled(stored.adBlockEnabled);
     this.postToMain({ type: 'SET_RAM_OPT', enabled: stored.ramOptimizationEnabled });
     this.postToMain({ type: 'SET_EQ_SETTINGS', settings: this.eqSettings });
 
@@ -302,6 +341,9 @@ class OuWaveContentApp {
         const enabled = Boolean(changes[STORAGE_KEYS.ramOptimizationEnabled].newValue);
         this.domOptimizer.setEnabled(enabled);
         this.postToMain({ type: 'SET_RAM_OPT', enabled });
+      }
+      if (changes[STORAGE_KEYS.adBlockEnabled]) {
+        this.adBlocker.setEnabled(Boolean(changes[STORAGE_KEYS.adBlockEnabled].newValue));
       }
       if (changes[STORAGE_KEYS.equalizer]?.newValue) {
         this.eqSettings = changes[STORAGE_KEYS.equalizer].newValue as EqualizerSettings;
@@ -524,6 +566,10 @@ class OuWaveContentApp {
       return getWaveDashboardData();
     }
 
+    if (msg.type === 'GET_LISTENING_STATS') {
+      return getListeningStatsSummary();
+    }
+
     if (msg.type === 'UNMUTE_ARTIST') {
       await unmuteArtist(msg.artistId);
       return { ok: true };
@@ -724,6 +770,12 @@ class OuWaveContentApp {
       delta.cooldownMs,
       delta.outcome,
     );
+    await recordListenEvent({
+      seconds: stats.listenedSeconds,
+      artist: this.currentTrack.user?.username ?? '',
+      genre: normalizeGenre(this.currentTrack.genre, this.currentTrack.tag_list),
+      source: 'wave',
+    });
   }
 
   private async handleSeekBack(deltaSeconds: number): Promise<void> {
@@ -737,6 +789,13 @@ class OuWaveContentApp {
   private async handleTrackFinished(): Promise<void> {
     if (this.currentTrack) {
       await this.applyTrackWeights(this.currentTrack, 2, 1, 48 * 60 * 60 * 1000, 'finished');
+      const st = this.player?.getListenedStats();
+      await recordListenEvent({
+        seconds: st?.listenedSeconds ?? this.currentTrack.duration / 1000,
+        artist: this.currentTrack.user?.username ?? '',
+        genre: normalizeGenre(this.currentTrack.genre, this.currentTrack.tag_list),
+        source: 'wave',
+      });
     }
     await this.playNext(true);
   }
@@ -1246,6 +1305,12 @@ class OuWaveContentApp {
       delta.cooldownMs,
       delta.outcome,
     );
+    await recordListenEvent({
+      seconds: this.nativeLearnListened,
+      artist: this.nativeLearnTrack.user?.username ?? '',
+      genre: normalizeGenre(this.nativeLearnTrack.genre, this.nativeLearnTrack.tag_list),
+      source: 'native',
+    });
   }
 
   private async handleNativePlayState(info: {
@@ -1398,9 +1463,64 @@ class OuWaveContentApp {
     }
   }
 
+  private async handleTogglePip(): Promise<void> {
+    const res = await this.pipPlayer.toggle(this.buildPipState());
+    if (!res.ok && res.reason) {
+      this.showStatus(res.reason, 3200);
+    }
+  }
+
+  private buildPipState() {
+    if (this.waveOwnsBottomBar && this.currentTrack) {
+      const idx = findActiveLyricIndex(this.waveLyrics, this.currentTime).lineIndex;
+      return {
+        title: this.currentTrack.title,
+        artist: this.currentTrack.user?.username ?? '',
+        artworkUrl: upgradeArtworkUrl(
+          this.currentTrack.artwork_url || this.currentTrack.user?.avatar_url,
+          't200x200',
+        ),
+        playing: this.playing,
+        liked: this.currentLiked,
+        currentTime: this.currentTime,
+        duration: this.duration,
+        activeLyric: idx >= 0 && this.waveLyrics ? this.waveLyrics.lines[idx]?.text ?? '' : '',
+        isWave: true,
+      };
+    }
+
+    const bottom = readBottomPlayerMeta();
+    const lyrics = this.bottomNativeLyrics ?? this.pageLyrics;
+    const t = this.nativeKaraokeTime || this.readBottomTimelineSeconds();
+    const dur = this.nativeKaraokeDuration || this.readBottomTimelineTotalSeconds();
+    const idx = findActiveLyricIndex(lyrics, t).lineIndex;
+    return {
+      title: bottom?.title ?? 'SoundCloud',
+      artist: bottom?.artist ?? '',
+      artworkUrl: bottom?.artworkUrl ?? '',
+      playing:
+        this.nativePlaying ||
+        Boolean(document.querySelector('.playControls .playControl.playing')),
+      liked: Boolean(
+        document.querySelector('.playControls .playbackSoundBadge__like.sc-button-selected'),
+      ),
+      currentTime: t,
+      duration: dur,
+      activeLyric: idx >= 0 && lyrics ? lyrics.lines[idx]?.text ?? '' : '',
+      isWave: false,
+    };
+  }
+
+  private handleChangeFx(fx: WaveAudioFx): void {
+    this.audioFx = fx;
+    this.ensurePlayer().applyAudioFx(fx);
+    this.renderWave();
+  }
+
   private renderKaraoke(): void {
     if (!this.karaokeMountRoot || !this.karaokeHost?.isConnected) return;
     const t = this.karaokeTarget;
+    const isWave = t?.source === 'wave';
     render(
       <KaraokeOverlay
         theme={this.theme}
@@ -1411,9 +1531,28 @@ class OuWaveContentApp {
         accentColor={t?.accentColor ?? '#ff5500'}
         lyrics={t?.lyrics ?? null}
         loading={t?.loading ?? false}
-        currentTime={t?.source === 'wave' ? this.currentTime : this.nativeKaraokeTime}
+        currentTime={isWave ? this.currentTime : this.nativeKaraokeTime}
+        duration={isWave ? this.duration : this.nativeKaraokeDuration || this.readBottomTimelineTotalSeconds()}
+        playing={
+          isWave
+            ? this.playing
+            : this.nativePlaying ||
+              Boolean(document.querySelector('.playControls .playControl.playing'))
+        }
+        onTogglePlay={() => {
+          if (isWave) void this.handleTogglePlay();
+          else document.querySelector<HTMLButtonElement>('.playControls .playControl')?.click();
+        }}
+        onPrev={() => {
+          if (isWave) void this.playPrevious();
+          else document.querySelector<HTMLButtonElement>('.playControls .skipControl__previous')?.click();
+        }}
+        onNext={() => {
+          if (isWave) void this.playNext(false);
+          else document.querySelector<HTMLButtonElement>('.playControls .skipControl__next')?.click();
+        }}
         onSeek={(sec) => {
-          if (t?.source === 'wave') {
+          if (isWave) {
             this.player?.seekTo(sec);
           } else {
             this.postToMain({ type: 'SEEK_NATIVE', seconds: sec });
@@ -1528,8 +1667,12 @@ class OuWaveContentApp {
       ? Boolean(this.waveLyrics)
       : Boolean(this.bottomNativeLyrics);
     this.trackPageSync.syncBottomLyricsButton(showBottomLyrics);
+    this.trackPageSync.syncBottomPipButton(Boolean(owns ? this.currentTrack : readBottomPlayerMeta()));
     if (owns && this.trackPageSync.isViewingTrack(this.currentTrack)) {
       this.trackPageSync.syncTrackPageLyricsButton(Boolean(this.waveLyrics));
+    }
+    if (this.pipPlayer.isOpen()) {
+      this.pipPlayer.update(this.buildPipState());
     }
   }
 
@@ -1557,6 +1700,7 @@ class OuWaveContentApp {
         statusMessage={this.statusMessage}
         syncPulse={this.syncPulse}
         hasLyrics={Boolean(this.waveLyrics)}
+        audioFx={this.audioFx}
         getAudioBands={() =>
           this.player?.getAudioBands() ?? { bass: 0, mid: 0, treble: 0, beat: 0 }
         }
@@ -1576,6 +1720,8 @@ class OuWaveContentApp {
         onToggleLike={() => void this.handleToggleLike()}
         onDislike={() => void this.handleDislike()}
         onOpenLyrics={() => void this.openLyricsFromContext()}
+        onTogglePip={() => void this.handleTogglePip()}
+        onChangeFx={(fx) => this.handleChangeFx(fx)}
         onChangeFilters={(f) => void this.handleChangeFilters(f)}
       />,
       this.waveMountRoot,

@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { ACTIVITY_OPTIONS, LANGUAGE_OPTIONS, MOOD_OPTIONS, SC_GENRES } from '../../shared/genres';
 import { upgradeArtworkUrl } from '../../shared/sc-api';
+import { clampPlaybackRate, clampReverbMix, getSpeedPresetFx } from '../../shared/stats';
 import type {
   ActivityMode,
   LanguageFilter,
   MoodMode,
   ScTrack,
+  SpeedPresetId,
+  WaveAudioFx,
   WaveFilters,
 } from '../../shared/types';
 import type { SiteTheme } from '../theme';
@@ -28,6 +31,7 @@ export interface WaveBannerProps {
   statusMessage: string | null;
   syncPulse?: boolean;
   hasLyrics?: boolean;
+  audioFx: WaveAudioFx;
   getAudioBands: () => { bass: number; mid: number; treble: number; beat: number };
   onTogglePlay: () => void;
   onPrev: () => void;
@@ -38,6 +42,8 @@ export interface WaveBannerProps {
   onToggleLike: () => void;
   onDislike: () => void;
   onOpenLyrics?: () => void;
+  onTogglePip?: () => void;
+  onChangeFx: (fx: WaveAudioFx) => void;
   onChangeFilters: (next: WaveFilters) => void;
 }
 
@@ -471,6 +477,21 @@ export function WaveBanner(props: WaveBannerProps) {
               </button>
             )}
 
+            {props.onTogglePip && (
+              <button
+                type="button"
+                class="ow-icon-btn"
+                title="Картинка-в-картинке (поверх всех окон)"
+                aria-label="Картинка-в-картинке"
+                onClick={props.onTogglePip}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="4" width="20" height="16" rx="2" />
+                  <rect x="11" y="11" width="9" height="7" rx="1" fill="currentColor" stroke="none" />
+                </svg>
+              </button>
+            )}
+
             <button
               type="button"
               class={`ow-config-btn ${filtersOpen ? 'open' : ''}`}
@@ -529,6 +550,79 @@ export function WaveBanner(props: WaveBannerProps) {
                   {opt.label}
                 </button>
               ))}
+            </div>
+          </div>
+
+          <div class="ow-filter-row">
+            <span class="ow-filter-label">Скорость / FX</span>
+            <div class="ow-fx-bar">
+              {(
+                [
+                  { id: 'normal', label: '1.0× Обычный' },
+                  { id: 'slowed-reverb', label: 'Slowed + Reverb' },
+                  { id: 'nightcore', label: 'Nightcore' },
+                ] as { id: Exclude<SpeedPresetId, 'custom'>; label: string }[]
+              ).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  class={`ow-chip ${props.audioFx.preset === p.id ? 'active' : ''}`}
+                  onClick={() => props.onChangeFx(getSpeedPresetFx(p.id))}
+                >
+                  {p.label}
+                </button>
+              ))}
+
+              <label class="ow-fx-slider">
+                <span>{props.audioFx.playbackRate.toFixed(2)}×</span>
+                <input
+                  type="range"
+                  min="0.80"
+                  max="1.25"
+                  step="0.01"
+                  value={props.audioFx.playbackRate}
+                  onInput={(e) =>
+                    props.onChangeFx({
+                      ...props.audioFx,
+                      preset: 'custom',
+                      playbackRate: clampPlaybackRate(Number((e.target as HTMLInputElement).value)),
+                    })
+                  }
+                />
+              </label>
+
+              <label class="ow-fx-slider">
+                <span>Reverb {Math.round(props.audioFx.reverbMix * 100)}%</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="0.6"
+                  step="0.02"
+                  value={props.audioFx.reverbMix}
+                  onInput={(e) =>
+                    props.onChangeFx({
+                      ...props.audioFx,
+                      preset: 'custom',
+                      reverbMix: clampReverbMix(Number((e.target as HTMLInputElement).value)),
+                    })
+                  }
+                />
+              </label>
+
+              <button
+                type="button"
+                class={`ow-chip ${props.audioFx.preservesPitch ? '' : 'active'}`}
+                title="Вкл = менять тональность как на виниле (Slowed / Nightcore)"
+                onClick={() =>
+                  props.onChangeFx({
+                    ...props.audioFx,
+                    preset: 'custom',
+                    preservesPitch: !props.audioFx.preservesPitch,
+                  })
+                }
+              >
+                {props.audioFx.preservesPitch ? 'Pitch фиксирован' : 'Pitch свободный'}
+              </button>
             </div>
           </div>
 

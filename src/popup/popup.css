@@ -254,21 +254,21 @@ body {
 /* Tabs */
 .pp-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   background: var(--surface-2);
   padding: 3px;
   border-radius: 7px;
-  gap: 3px;
+  gap: 2px;
 }
 
 .pp-tab {
   border: none;
   border-radius: 5px;
-  padding: 6px 4px;
+  padding: 6px 2px;
   background: transparent;
   color: var(--text-sec);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.12s ease;
@@ -495,4 +495,65 @@ body {
 
 .pp-link-btn:hover {
   text-decoration: underline;
+}
+
+/* Listening Stats */
+.pp-stats-pills {
+  display: flex;
+  gap: 6px;
+}
+
+.pp-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.pp-stat-box {
+  background: var(--surface-2);
+  border-radius: 6px;
+  padding: 7px 6px;
+  text-align: center;
+}
+
+.pp-stat-val {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.pp-stat-lbl {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.pp-hours-chart {
+  display: grid;
+  grid-template-columns: repeat(24, 1fr);
+  align-items: end;
+  gap: 2px;
+  height: 44px;
+  padding: 6px 4px 2px 4px;
+  background: var(--surface-2);
+  border-radius: 6px;
+}
+
+.pp-hour-bar {
+  background: rgba(168, 85, 247, 0.35);
+  border-radius: 2px 2px 0 0;
+  min-height: 2px;
+}
+
+.pp-hour-bar.peak {
+  background: linear-gradient(180deg, #a855f7, #ff5500);
+}
+
+.pp-hours-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  color: var(--text-muted);
+  padding: 0 2px;
 }

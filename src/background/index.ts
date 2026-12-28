@@ -91,6 +91,7 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse
     msg.type === 'GET_SC_STATS' ||
     msg.type === 'TRIM_SC_NOW' ||
     msg.type === 'GET_WAVE_DASHBOARD' ||
+    msg.type === 'GET_LISTENING_STATS' ||
     msg.type === 'UNMUTE_ARTIST' ||
     msg.type === 'UNBAN_TRACK'
   ) {

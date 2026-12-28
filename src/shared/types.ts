@@ -157,6 +157,7 @@ export type NativeEqStatus = 'idle' | 'connected' | 'cors-blocked' | 'unsupporte
 export interface ExtensionSettings {
   localizerEnabled: boolean;
   ramOptimizationEnabled: boolean;
+  adBlockEnabled: boolean;
   equalizer: EqualizerSettings;
   updateCache: UpdateCache;
 }
@@ -164,9 +165,52 @@ export interface ExtensionSettings {
 export const STORAGE_KEYS = {
   localizerEnabled: 'ouwave_localizer_enabled',
   ramOptimizationEnabled: 'ouwave_ram_opt_enabled',
+  adBlockEnabled: 'ouwave_adblock_enabled',
   equalizer: 'ouwave_eq_settings',
   updateCache: 'ouwave_update_cache',
 } as const;
+
+export type SpeedPresetId = 'normal' | 'slowed-reverb' | 'nightcore' | 'custom';
+
+export interface WaveAudioFx {
+  preset: SpeedPresetId;
+  playbackRate: number; // 0.80 .. 1.25
+  preservesPitch: boolean;
+  reverbMix: number; // 0 .. 0.6
+}
+
+export const DEFAULT_WAVE_FX: WaveAudioFx = {
+  preset: 'normal',
+  playbackRate: 1.0,
+  preservesPitch: true,
+  reverbMix: 0,
+};
+
+export interface ListenEventRecord {
+  id?: number;
+  ts: number;
+  hour: number; // 0..23
+  seconds: number;
+  artist: string;
+  genre: string;
+  source: 'wave' | 'native';
+}
+
+export interface ListeningStatsPeriod {
+  totalSeconds: number;
+  trackCount: number;
+  waveCount: number;
+  nativeCount: number;
+  favoriteHour: number | null;
+  hourlySeconds: number[]; // length 24
+  topGenres: { label: string; seconds: number }[];
+  topArtists: { label: string; seconds: number }[];
+}
+
+export interface ListeningStatsSummary {
+  week: ListeningStatsPeriod;
+  month: ListeningStatsPeriod;
+}
 
 export const DEFAULT_WAVE_FILTERS: WaveFilters = {
   mood: 'default',
@@ -193,6 +237,7 @@ export type RuntimeMessage =
   | { type: 'GET_SC_STATS' }
   | { type: 'TRIM_SC_NOW' }
   | { type: 'GET_WAVE_DASHBOARD' }
+  | { type: 'GET_LISTENING_STATS' }
   | { type: 'UNMUTE_ARTIST'; artistId: number }
   | { type: 'UNBAN_TRACK'; trackId: number }
   | { type: 'RESET_WAVE' }
