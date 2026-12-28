@@ -33,6 +33,7 @@ import {
   fetchMe,
   fetchRelatedTracks,
   fetchTrackById,
+  fetchTracksByIds,
   fetchUserLikes,
   fetchUserTasteTracks,
   recordTrackPlayHistoryRemote,
@@ -93,23 +94,6 @@ import waveCss from './wave/wave.css';
 const WAVE_HOST_ID = 'ouwave-wave-host';
 const EQ_HOST_ID = 'ouwave-eq-host';
 const KARAOKE_HOST_ID = 'ouwave-karaoke-host';
-const HISTORY_HOST_ID = 'ouwave-history-host';
-
-function isHistoryRoute(pathname: string): boolean {
-  const clean = pathname.replace(/\/+$/, '').toLowerCase();
-  return clean === '/you/history' || clean === '/library/history';
-}
-
-function fmtRelativeRu(ts: number): string {
-  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return 'только что';
-  const min = Math.floor(diffSec / 60);
-  if (min < 60) return `${min} мин назад`;
-  const hrs = Math.floor(min / 60);
-  if (hrs < 24) return `${hrs} ч назад`;
-  const days = Math.floor(hrs / 24);
-  return `${days} дн назад`;
-}
 
 function isWaveRoute(pathname: string): boolean {
   const clean = pathname.replace(/\/+$/, '') || '/';
@@ -146,8 +130,8 @@ class OuWaveContentApp {
   private eqSettings: EqualizerSettings = DEFAULT_EQ_SETTINGS;
   private tasteOnlyMode = false;
   private historyReportedTrackId: number | null = null;
-  private historyHost: HTMLDivElement | null = null;
-  private historyMountRoot: HTMLElement | null = null;
+  private waveHistoryFull: { playedAt: number; track: ScTrack }[] = [];
+  private historyHydrated = false;
   private nativeEqStatus: NativeEqStatus = 'idle';
   private session: SessionInfo = { clientId: null, oauthToken: null, currentUser: null };
   private filters: WaveFilters = { ...DEFAULT_WAVE_FILTERS };
@@ -408,8 +392,7 @@ class OuWaveContentApp {
       }
       const needWave = isWaveRoute(location.pathname) && !this.waveHost?.isConnected;
       const needEq = isSettingsRoute(location.pathname) && !this.eqHost?.isConnected;
-      const needHistory = isHistoryRoute(location.pathname) && !this.historyHost?.isConnected;
-      if (hrefChanged || needWave || needEq || needHistory) {
+      if (hrefChanged || needWave || needEq) {
         this.syncMounts();
       } else {
         if (this.waveOwnsBottomBar && this.playing) {
@@ -489,6 +472,7 @@ class OuWaveContentApp {
         if (s) {
           this.session = { ...this.session, ...s };
           void this.maybeSeedColdStart();
+          void this.hydrateWaveHistoryForSc();
         }
         break;
       }
@@ -1001,7 +985,7 @@ class OuWaveContentApp {
         };
         await pushSessionHistory(histItem);
         this.sessionHistoryList = [histItem, ...this.sessionHistoryList].slice(0, 200);
-        if (this.historyHost?.isConnected) this.renderHistoryCard();
+        this.pushWaveHistoryToSc(stream.track, now);
       }
     }
 
@@ -1772,12 +1756,6 @@ class OuWaveContentApp {
       this.unmountEq();
     }
 
-    if (isHistoryRoute(path)) {
-      this.mountHistoryCard();
-    } else {
-      this.unmountHistoryCard();
-    }
-
     this.syncBottomBar();
     void this.probeTrackPageLyrics();
     void this.probeBottomPlayerLyrics();
@@ -1870,95 +1848,50 @@ class OuWaveContentApp {
     }
   }
 
-  private mountHistoryCard(): void {
-    try {
-      const content = document.querySelector('#content');
-      if (!content) return;
-      const anchor = content.querySelector('.l-fluid-fixed') ?? content.firstElementChild;
-      const parent = anchor?.parentElement ?? content;
-
-      if (!this.historyHost) {
-        const host = document.createElement('div');
-        host.id = HISTORY_HOST_ID;
-        const shadow = host.attachShadow({ mode: 'open' });
-        const style = document.createElement('style');
-        style.textContent = `
-          :host { display: block; width: 100%; max-width: 1240px; margin: 16px auto 10px; padding: 0 20px; box-sizing: border-box; font-family: var(--ow-font, system-ui, sans-serif); }
-          .hw-card { border-radius: 10px; border: 1px solid rgba(255,255,255,0.1); background: #18181b; color: #f4f4f5; padding: 14px 16px; }
-          .hw-card[data-theme="light"] { background: #ffffff; color: #18181b; border-color: rgba(0,0,0,0.1); }
-          .hw-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-          .hw-title { font-size: 14px; font-weight: 700; margin: 0; }
-          .hw-sub { font-size: 11.5px; opacity: 0.65; }
-          .hw-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; max-height: 280px; overflow-y: auto; }
-          .hw-item { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 7px; text-decoration: none; color: inherit; background: rgba(255,255,255,0.04); transition: background 0.14s ease; }
-          .hw-card[data-theme="light"] .hw-item { background: rgba(0,0,0,0.035); }
-          .hw-item:hover { background: rgba(255,85,0,0.16); }
-          .hw-art { width: 38px; height: 38px; border-radius: 5px; object-fit: cover; flex-shrink: 0; background: #27272a; }
-          .hw-meta { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-          .hw-name { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-          .hw-artist { font-size: 11px; opacity: 0.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-          .hw-empty { font-size: 12px; opacity: 0.65; padding: 6px 0; }
-        `;
-        shadow.appendChild(style);
-        const mount = document.createElement('div');
-        shadow.appendChild(mount);
-        this.historyHost = host;
-        this.historyMountRoot = mount;
-      }
-
-      this.applyHostFont(this.historyHost);
-      if (!this.historyHost.isConnected) {
-        if (anchor && anchor.parentElement === parent) {
-          parent.insertBefore(this.historyHost, anchor);
-        } else {
-          parent.prepend(this.historyHost);
-        }
-      }
-      this.renderHistoryCard();
-    } catch {
-      // Never block SPA navigation
-    }
+  private syncWaveHistoryToMain(): void {
+    const entries = this.waveHistoryFull.slice(0, 40).map((item) => ({
+      played_at: item.playedAt,
+      track_id: item.track.id,
+      track_urn: `soundcloud:tracks:${item.track.id}`,
+      track: item.track,
+    }));
+    this.postToMain({ type: 'SET_WAVE_HISTORY_ENTRIES', entries });
   }
 
-  private unmountHistoryCard(): void {
-    if (this.historyHost?.isConnected) {
-      this.historyHost.remove();
-    }
+  private pushWaveHistoryToSc(track: ScTrack, playedAt: number): void {
+    this.waveHistoryFull = [
+      { playedAt, track },
+      ...this.waveHistoryFull.filter((e) => e.track.id !== track.id),
+    ].slice(0, 40);
+    this.syncWaveHistoryToMain();
   }
 
-  private renderHistoryCard(): void {
-    if (!this.historyMountRoot || !this.historyHost?.isConnected) return;
-    const items = this.sessionHistoryList.slice(0, 30);
-    render(
-      <section class="hw-card" data-theme={this.theme} aria-label="История Моей волны">
-        <div class="hw-head">
-          <h2 class="hw-title">Прослушано в Моей волне ({this.sessionHistoryList.length})</h2>
-          <span class="hw-sub">Локальная история ouWave</span>
-        </div>
-        {items.length === 0 ? (
-          <div class="hw-empty">Пока нет треков — включите «Мою волну» на главной странице.</div>
-        ) : (
-          <div class="hw-list">
-            {items.map((item) => (
-              <a
-                key={`${item.trackId}-${item.playedAt}`}
-                class="hw-item"
-                href={item.permalinkUrl || '#'}
-              >
-                <img class="hw-art" src={item.artworkUrl || ''} alt="" loading="lazy" />
-                <div class="hw-meta">
-                  <span class="hw-name">{item.title}</span>
-                  <span class="hw-artist">
-                    {item.artist} · {fmtRelativeRu(item.playedAt)}
-                  </span>
-                </div>
-              </a>
-            ))}
-          </div>
-        )}
-      </section>,
-      this.historyMountRoot,
+  private async hydrateWaveHistoryForSc(): Promise<void> {
+    if (this.historyHydrated || !this.session.clientId) return;
+    if (this.sessionHistoryList.length === 0) return;
+    this.historyHydrated = true;
+    const recent = this.sessionHistoryList.slice(0, 25);
+    const tracks = await fetchTracksByIds(
+      recent.map((r) => r.trackId),
+      this.session,
     );
+    if (tracks.length === 0) return;
+    const byId = new Map<number, ScTrack>();
+    for (const t of tracks) byId.set(t.id, t);
+    const merged: { playedAt: number; track: ScTrack }[] = [...this.waveHistoryFull];
+    const existingIds = new Set(merged.map((e) => e.track.id));
+    for (const row of recent) {
+      if (existingIds.has(row.trackId)) continue;
+      const full = byId.get(row.trackId);
+      if (full) {
+        merged.push({ playedAt: row.playedAt, track: full });
+        existingIds.add(row.trackId);
+      }
+    }
+    this.waveHistoryFull = merged
+      .sort((a, b) => b.playedAt - a.playedAt)
+      .slice(0, 40);
+    this.syncWaveHistoryToMain();
   }
 
   private renderWave(): void {

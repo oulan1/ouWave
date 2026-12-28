@@ -6,7 +6,7 @@
 
 **Нативная «Моя волна», 10-полосный эквалайзер, режим оптимизации ОЗУ и полный русификатор для SoundCloud**
 
-[![Version](https://img.shields.io/badge/version-2.2.0-8B5CF6?style=flat-square)](https://github.com/oulan1/ouWave/releases)
+[![Version](https://img.shields.io/badge/version-2.2.1-8B5CF6?style=flat-square)](https://github.com/oulan1/ouWave/releases)
 [![Manifest V3](https://img.shields.io/badge/Manifest-V3-6D28D9?style=flat-square)](https://developer.chrome.com/docs/extensions/mv3/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square)](https://www.typescriptlang.org/)
 [![Browsers](https://img.shields.io/badge/Chrome%20%7C%20Edge%20%7C%20Brave%20%7C%20Opera-supported-A855F7?style=flat-square)](https://github.com/oulan1/ouWave/releases/latest)
@@ -73,15 +73,15 @@
 6. Откройте [SoundCloud](https://soundcloud.com/discover) — «Моя волна» появится вверху ленты, а эквалайзер — вверху `/settings`.
 
 ### 2. Обновление одной командой (быстрее всего!)
-Нажмите **«Обновить»** (или ссылку **«Обновление»** внизу popup), скопируйте команду и вставьте в PowerShell (`Win+X → Терминал`):
-```powershell
-irm https://raw.githubusercontent.com/oulan1/ouWave/main/scripts/update.ps1 | iex
+Нажмите **«Обновить»** в popup (или скопируйте команду ниже), откройте **Win+R → `cmd`** (или PowerShell), вставьте и нажмите **Enter**:
+```cmd
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; iex (irm 'https://raw.githubusercontent.com/oulan1/ouWave/main/scripts/update.ps1')"
 ```
 Для macOS / Linux:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/oulan1/ouWave/main/scripts/update.sh | bash
 ```
-Скрипт сам найдёт папку `ouWave`, скачает последний релиз и заменит файлы — останется нажать **↻** на карточке **ouWave** в `chrome://extensions`.
+Скрипт сам найдёт папку `ouWave`, скачает последний релиз, заменит файлы, откроет `chrome://extensions` и покажет пошаговый туториал прямо в консоли — останется нажать **↻** на карточке **ouWave**.
 
 Или вручную: в карточке обновления нажмите **«Скачать .zip вручную»**, распакуйте поверх вашей папки и нажмите **↻**.
 

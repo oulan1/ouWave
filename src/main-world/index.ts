@@ -138,6 +138,11 @@ if (!window.__ouwaveMainInstalled) {
         trimmer.setEnabled(lastRamOpt);
         forwardToIframes({ type: 'SET_RAM_OPT', enabled: lastRamOpt });
         break;
+      case 'SET_WAVE_HISTORY_ENTRIES':
+        if (Array.isArray(data.entries)) {
+          sessionCapture.setWaveHistoryEntries(data.entries as never[]);
+        }
+        break;
       case 'SET_EQ_SETTINGS':
         if (data.settings) {
           lastEqSettings = data.settings as EqualizerSettings;

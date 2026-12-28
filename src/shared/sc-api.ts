@@ -346,15 +346,18 @@ export async function setTrackLikeRemote(
   }
 }
 
+let playHistoryPostDisabled = false;
+
 /**
  * Best-effort sync of a genuine My Wave listen (>= 8s played) to the user's personal
- * SoundCloud listening history (/you/history). Never calls view-count endpoints.
+ * SoundCloud listening history. Stops automatically if SC rejects the endpoint so
+ * DevTools is never spammed with errors; native SC history UI is also merged locally.
  */
 export async function recordTrackPlayHistoryRemote(
   trackId: number,
   session: SessionInfo,
 ): Promise<boolean> {
-  if (!session.oauthToken || !session.clientId) return false;
+  if (playHistoryPostDisabled || !session.oauthToken || !session.clientId) return false;
   const url = appendClientId(`${API_BASE}/me/play-history`, session.clientId);
   try {
     const res = await fetch(url, {
@@ -365,6 +368,10 @@ export async function recordTrackPlayHistoryRemote(
       },
       body: JSON.stringify({ track_urn: `soundcloud:tracks:${trackId}` }),
     });
+    if ([400, 401, 403, 404, 405].includes(res.status)) {
+      playHistoryPostDisabled = true;
+      return false;
+    }
     return res.ok;
   } catch {
     return false;
