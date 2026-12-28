@@ -15,7 +15,11 @@ export interface SettingsEqualizerProps {
   theme: SiteTheme;
   settings: EqualizerSettings;
   nativeStatus: NativeEqStatus;
+  oledEnabled: boolean;
+  snowEnabled: boolean;
   onChange: (next: EqualizerSettings) => void;
+  onToggleOled: (enabled: boolean) => void;
+  onToggleSnow: (enabled: boolean) => void;
 }
 
 function fmtDb(v: number): string {
@@ -28,7 +32,11 @@ export function SettingsEqualizer({
   theme,
   settings,
   nativeStatus,
+  oledEnabled,
+  snowEnabled,
   onChange,
+  onToggleOled,
+  onToggleSnow,
 }: SettingsEqualizerProps) {
   const [presetName, setPresetName] = useState('');
 
@@ -98,7 +106,12 @@ export function SettingsEqualizer({
         : { label: 'Активен для Моей волны и MSE-потоков', cls: '' };
 
   return (
-    <section class="eq-card" data-theme={theme} aria-label="Эквалайзер">
+    <section
+      class="eq-card"
+      data-theme={theme}
+      data-oled={oledEnabled && theme === 'dark' ? '1' : undefined}
+      aria-label="Эквалайзер"
+    >
       <div class="eq-header">
         <div class="eq-title-group">
           <div class="eq-title-row">
@@ -227,6 +240,38 @@ export function SettingsEqualizer({
               Сбросить
             </button>
           </div>
+        </div>
+      </div>
+
+      <div class="eq-extras" aria-label="Оформление SoundCloud">
+        <div class="eq-extra-item">
+          <div class="eq-extra-text">
+            <span class="eq-extra-title">OLED режим</span>
+            <span class="eq-extra-desc">Чистый чёрный фон (#000000) в тёмной теме</span>
+          </div>
+          <label class="eq-switch">
+            <input
+              type="checkbox"
+              checked={oledEnabled}
+              onChange={(e) => onToggleOled((e.target as HTMLInputElement).checked)}
+            />
+            <span class="eq-switch-track" />
+          </label>
+        </div>
+
+        <div class="eq-extra-item">
+          <div class="eq-extra-text">
+            <span class="eq-extra-title">Режим снега</span>
+            <span class="eq-extra-desc">Плавный снегопад поверх экрана</span>
+          </div>
+          <label class="eq-switch">
+            <input
+              type="checkbox"
+              checked={snowEnabled}
+              onChange={(e) => onToggleSnow((e.target as HTMLInputElement).checked)}
+            />
+            <span class="eq-switch-track" />
+          </label>
         </div>
       </div>
     </section>

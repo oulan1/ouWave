@@ -173,6 +173,8 @@ export interface ExtensionSettings {
   ramOptimizationEnabled: boolean;
   adBlockEnabled: boolean;
   tasteOnlyMode: boolean;
+  snowEnabled: boolean;
+  oledEnabled: boolean;
   defaultPlaylistId: number | null;
   defaultPlaylistTitle: string;
   equalizer: EqualizerSettings;
@@ -184,6 +186,8 @@ export const STORAGE_KEYS = {
   ramOptimizationEnabled: 'ouwave_ram_opt_enabled',
   adBlockEnabled: 'ouwave_adblock_enabled',
   tasteOnlyMode: 'ouwave_taste_only_mode',
+  snowEnabled: 'ouwave_snow_enabled',
+  oledEnabled: 'ouwave_oled_enabled',
   defaultPlaylistId: 'ouwave_default_playlist_id',
   defaultPlaylistTitle: 'ouwave_default_playlist_title',
   equalizer: 'ouwave_eq_settings',

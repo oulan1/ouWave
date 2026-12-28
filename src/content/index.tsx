@@ -65,7 +65,7 @@ import {
   scoreSeekBack,
   scoreUnlike,
 } from '../shared/scoring';
-import { getStorageValues, setEqualizerSettings } from '../shared/storage';
+import { getStorageValues, setEqualizerSettings, setOledEnabled, setSnowEnabled } from '../shared/storage';
 import { DEFAULT_EQ_SETTINGS } from '../shared/eq-presets';
 import {
   DEFAULT_WAVE_FILTERS,
@@ -83,6 +83,8 @@ import {
 import { fetchLrclibLyrics, findActiveLyricIndex, type ParsedLyrics } from '../shared/lyrics';
 import { SoundCloudAdBlocker } from './ad-blocker';
 import { DomOptimizer } from './dom-optimizer';
+import { OledModeController } from './oled-mode';
+import { SnowOverlay } from './snow-overlay';
 import { WaveHistoryTab } from './history/wave-history-tab';
 import { SupporterBadges } from './supporter-badges';
 import { SettingsEqualizer } from './eq/SettingsEqualizer';
@@ -141,6 +143,8 @@ class OuWaveContentApp {
   private theme: SiteTheme = 'dark';
   private eqSettings: EqualizerSettings = DEFAULT_EQ_SETTINGS;
   private tasteOnlyMode = true;
+  private snowEnabled = false;
+  private oledEnabled = false;
   private sessionContext: SessionContext = createEmptySessionContext();
   private lastSkippedGenre = '';
   private consecutiveGenreSkips = 0;
@@ -153,6 +157,8 @@ class OuWaveContentApp {
   private filters: WaveFilters = { ...DEFAULT_WAVE_FILTERS };
 
   private domOptimizer = new DomOptimizer();
+  private oledController = new OledModeController();
+  private snowOverlay = new SnowOverlay();
   private adBlocker = new SoundCloudAdBlocker();
   private supporterBadges = new SupporterBadges();
   private historyTab: WaveHistoryTab;
@@ -251,7 +257,7 @@ class OuWaveContentApp {
           clearArtworkMemoryCache();
           this.sessionHistoryList = [];
           this.historyCursor = -1;
-          this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily);
+          this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled);
         })();
       },
     });
@@ -361,10 +367,15 @@ class OuWaveContentApp {
     const stored = await getStorageValues();
     this.eqSettings = stored.equalizer;
     this.tasteOnlyMode = stored.tasteOnlyMode;
+    this.snowEnabled = stored.snowEnabled;
+    this.oledEnabled = stored.oledEnabled;
     this.defaultPlaylistId = stored.defaultPlaylistId;
     this.defaultPlaylistTitle = stored.defaultPlaylistTitle;
     this.domOptimizer.setEnabled(stored.ramOptimizationEnabled);
     this.adBlocker.setEnabled(stored.adBlockEnabled);
+    this.oledController.setState(this.oledEnabled, this.theme);
+    this.snowOverlay.setTheme(this.theme);
+    this.snowOverlay.setEnabled(this.snowEnabled);
     this.supporterBadges.start();
     this.postToMain({ type: 'SET_RAM_OPT', enabled: stored.ramOptimizationEnabled });
     this.postToMain({ type: 'SET_EQ_SETTINGS', settings: this.eqSettings });
@@ -381,8 +392,11 @@ class OuWaveContentApp {
     // Observe light/dark theme
     observeSiteTheme((nextTheme) => {
       this.theme = nextTheme;
+      this.oledController.setState(this.oledEnabled, this.theme);
+      this.snowOverlay.setTheme(this.theme);
       this.renderWave();
       this.renderEq();
+      this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled);
     });
 
     // Listen to MAIN world messages
@@ -403,6 +417,18 @@ class OuWaveContentApp {
       if (changes[STORAGE_KEYS.tasteOnlyMode]) {
         this.tasteOnlyMode = Boolean(changes[STORAGE_KEYS.tasteOnlyMode].newValue);
         this.renderWave();
+      }
+      if (changes[STORAGE_KEYS.snowEnabled]) {
+        this.snowEnabled = Boolean(changes[STORAGE_KEYS.snowEnabled].newValue);
+        this.snowOverlay.setEnabled(this.snowEnabled);
+        this.renderEq();
+      }
+      if (changes[STORAGE_KEYS.oledEnabled]) {
+        this.oledEnabled = Boolean(changes[STORAGE_KEYS.oledEnabled].newValue);
+        this.oledController.setState(this.oledEnabled, this.theme);
+        this.renderWave();
+        this.renderEq();
+        this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled);
       }
       if (changes[STORAGE_KEYS.defaultPlaylistId] || changes[STORAGE_KEYS.defaultPlaylistTitle]) {
         if (changes[STORAGE_KEYS.defaultPlaylistId]) {
@@ -1103,7 +1129,7 @@ class OuWaveContentApp {
           notifyArtworkEvicted(evictedIds);
         }
         this.sessionHistoryList = [histItem, ...this.sessionHistoryList].slice(0, 200);
-        this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily);
+        this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled);
       }
     }
 
@@ -1928,7 +1954,7 @@ class OuWaveContentApp {
       this.unmountEq();
     }
 
-    this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily);
+    this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled);
     this.syncBottomBar();
     void this.probeTrackPageLyrics();
     void this.probeBottomPlayerLyrics();
@@ -2046,6 +2072,7 @@ class OuWaveContentApp {
         syncPulse={this.syncPulse}
         hasLyrics={Boolean(this.waveLyrics)}
         tasteOnlyMode={this.tasteOnlyMode}
+        oledEnabled={this.oledEnabled}
         defaultPlaylistTitle={this.defaultPlaylistTitle}
         addedToPlaylist={Boolean(this.currentTrack && this.addedPlaylistTrackId === this.currentTrack.id)}
         getAudioBands={() =>
@@ -2082,7 +2109,23 @@ class OuWaveContentApp {
         theme={this.theme}
         settings={this.eqSettings}
         nativeStatus={this.nativeEqStatus}
+        oledEnabled={this.oledEnabled}
+        snowEnabled={this.snowEnabled}
         onChange={(next) => void this.handleEqChange(next)}
+        onToggleOled={(enabled) => {
+          this.oledEnabled = enabled;
+          this.oledController.setState(enabled, this.theme);
+          this.renderWave();
+          this.renderEq();
+          this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled);
+          void setOledEnabled(enabled);
+        }}
+        onToggleSnow={(enabled) => {
+          this.snowEnabled = enabled;
+          this.snowOverlay.setEnabled(enabled);
+          this.renderEq();
+          void setSnowEnabled(enabled);
+        }}
       />,
       this.eqMountRoot,
     );

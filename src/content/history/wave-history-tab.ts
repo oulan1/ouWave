@@ -42,6 +42,15 @@ const PANEL_CSS = `
   .wh-wrap[data-theme="light"] {
     color: #121212;
   }
+  .wh-wrap[data-oled="1"] {
+    background: #000000;
+  }
+  .wh-wrap[data-oled="1"] .wh-row:hover {
+    background: #0d0d0d;
+  }
+  .wh-wrap[data-oled="1"] .wh-art-wrap {
+    background: #0a0a0a;
+  }
   .wh-header {
     display: flex;
     align-items: center;
@@ -294,6 +303,7 @@ export class WaveHistoryTab {
   private latestItems: SessionHistoryItem[] = [];
   private latestTheme: SiteTheme = 'dark';
   private latestFont = '';
+  private latestOled = false;
   private handlers: WaveHistoryTabHandlers;
 
   constructor(handlers: WaveHistoryTabHandlers) {
@@ -429,10 +439,16 @@ export class WaveHistoryTab {
     }
   }
 
-  sync(items: SessionHistoryItem[], theme: SiteTheme, fontFamily: string): void {
+  sync(
+    items: SessionHistoryItem[],
+    theme: SiteTheme,
+    fontFamily: string,
+    oled = false,
+  ): void {
     this.latestItems = items;
     this.latestTheme = theme;
     this.latestFont = fontFamily;
+    this.latestOled = oled;
 
     const onLibrary = isLibraryRoute(location.pathname);
     if (!onLibrary) {
@@ -462,7 +478,7 @@ export class WaveHistoryTab {
         ev.stopPropagation();
         this.open = true;
         this.lastRenderKey = '';
-        this.sync(this.latestItems, this.latestTheme, this.latestFont);
+        this.sync(this.latestItems, this.latestTheme, this.latestFont, this.latestOled);
       });
       tabItem.appendChild(link);
       const historyLi = historyLink.closest('li') ?? historyLink;
@@ -487,7 +503,7 @@ export class WaveHistoryTab {
     this.setActiveClasses(tabList, this.open);
 
     if (this.open) {
-      this.renderPanel(tabList, items, theme, fontFamily);
+      this.renderPanel(tabList, items, theme, fontFamily, oled);
     } else {
       this.restoreHiddenContent();
     }
@@ -519,6 +535,7 @@ export class WaveHistoryTab {
     items: SessionHistoryItem[],
     theme: SiteTheme,
     fontFamily: string,
+    oled: boolean,
   ): void {
     const tabsContainer = tabList.closest('.l-collection, .collection__header, .g-tabs')?.parentElement ?? document.querySelector('#content');
     if (!tabsContainer) return;
@@ -560,7 +577,8 @@ export class WaveHistoryTab {
     }
 
     if (!this.wrap) return;
-    const renderKey = `${theme}|${fontFamily}|${items.length}|${items[0]?.trackId ?? 0}|${items[0]?.playedAt ?? 0}|${items[items.length - 1]?.trackId ?? 0}`;
+    const oledFlag = oled && theme === 'dark' ? '1' : '';
+    const renderKey = `${theme}|${oledFlag}|${fontFamily}|${items.length}|${items[0]?.trackId ?? 0}|${items[0]?.playedAt ?? 0}|${items[items.length - 1]?.trackId ?? 0}`;
     if (this.lastRenderKey === renderKey && this.wrap.children.length > 0) {
       return;
     }
@@ -568,6 +586,8 @@ export class WaveHistoryTab {
     this.ensureCacheHydrated();
 
     this.wrap.setAttribute('data-theme', theme);
+    if (oledFlag) this.wrap.setAttribute('data-oled', '1');
+    else this.wrap.removeAttribute('data-oled');
     this.wrap.innerHTML = '';
 
     const header = document.createElement('div');

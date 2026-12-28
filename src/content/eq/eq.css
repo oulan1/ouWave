@@ -40,6 +40,13 @@
   --eq-text-sec: #555555;
 }
 
+.eq-card[data-oled='1'] {
+  --eq-surface: #000000;
+  --eq-bg: #000000;
+  --eq-hover: #0d0d0d;
+  --eq-border: rgba(255, 255, 255, 0.1);
+}
+
 .eq-header {
   display: flex;
   align-items: center;
@@ -341,6 +348,43 @@
 }
 
 .eq-note {
+  font-size: 11px;
+  color: var(--eq-text-sec);
+}
+
+.eq-extras {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--eq-border);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.eq-extra-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--eq-border);
+  border-radius: 4px;
+  background: var(--eq-bg);
+}
+
+.eq-extra-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.eq-extra-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--eq-text);
+}
+
+.eq-extra-desc {
   font-size: 11px;
   color: var(--eq-text-sec);
 }

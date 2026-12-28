@@ -47,6 +47,8 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
     STORAGE_KEYS.ramOptimizationEnabled,
     STORAGE_KEYS.adBlockEnabled,
     STORAGE_KEYS.tasteOnlyMode,
+    STORAGE_KEYS.snowEnabled,
+    STORAGE_KEYS.oledEnabled,
     TASTE_ONLY_MIGRATION_KEY,
     STORAGE_KEYS.defaultPlaylistId,
     STORAGE_KEYS.defaultPlaylistTitle,
@@ -86,6 +88,8 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
         ? raw[STORAGE_KEYS.adBlockEnabled]
         : true,
     tasteOnlyMode,
+    snowEnabled: Boolean(raw[STORAGE_KEYS.snowEnabled]),
+    oledEnabled: Boolean(raw[STORAGE_KEYS.oledEnabled]),
     defaultPlaylistId:
       typeof raw[STORAGE_KEYS.defaultPlaylistId] === 'number'
         ? raw[STORAGE_KEYS.defaultPlaylistId]
@@ -116,6 +120,14 @@ export async function setAdBlockEnabled(enabled: boolean): Promise<void> {
 
 export async function setTasteOnlyMode(enabled: boolean): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEYS.tasteOnlyMode]: enabled });
+}
+
+export async function setSnowEnabled(enabled: boolean): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.snowEnabled]: enabled });
+}
+
+export async function setOledEnabled(enabled: boolean): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.oledEnabled]: enabled });
 }
 
 export async function setDefaultPlaylist(id: number | null, title: string): Promise<void> {

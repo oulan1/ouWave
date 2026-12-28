@@ -30,6 +30,7 @@ export interface WaveBannerProps {
   syncPulse?: boolean;
   hasLyrics?: boolean;
   tasteOnlyMode?: boolean;
+  oledEnabled?: boolean;
   defaultPlaylistTitle?: string;
   addedToPlaylist?: boolean;
   getAudioBands: () => { bass: number; mid: number; treble: number; beat: number };
@@ -99,15 +100,17 @@ export function WaveBanner(props: WaveBannerProps) {
       const bands = props.playing ? props.getAudioBands() : { bass: 0, mid: 0, treble: 0, beat: 0 };
       const hasAudio = bands.bass > 0.002 || bands.mid > 0.002;
 
-      // Calm, silky flow — speeds up only very subtly with bass energy
+      // Calm, silky flow — keeps gentle ambient breathing even when idle or paused!
       const speedStep = props.playing
         ? 0.009 + (hasAudio ? bands.bass * 0.009 : 0.002)
-        : 0;
+        : 0.0042;
       phaseRef.current += speedStep;
       const t = phaseRef.current;
 
       // Beat breathing factor (smooth kick lift without jitter)
-      const kick = hasAudio ? bands.beat * 0.55 + bands.bass * 0.45 : Math.sin(t * 0.9) * 0.08 + 0.08;
+      const kick = hasAudio
+        ? bands.beat * 0.55 + bands.bass * 0.45
+        : Math.sin(t * 0.9) * 0.09 + 0.1;
       const breath = 1 + kick * 0.55;
 
       ctx.clearRect(0, 0, w, h);
@@ -199,7 +202,7 @@ export function WaveBanner(props: WaveBannerProps) {
     };
 
     const tick = () => {
-      if (disposed || document.hidden || !props.playing) {
+      if (disposed || document.hidden) {
         rafId = null;
         return;
       }
@@ -209,7 +212,7 @@ export function WaveBanner(props: WaveBannerProps) {
 
     const syncAnimation = () => {
       drawFrame();
-      if (props.playing && !document.hidden) {
+      if (!document.hidden) {
         if (rafId === null) rafId = requestAnimationFrame(tick);
       } else if (rafId !== null) {
         cancelAnimationFrame(rafId);
@@ -298,7 +301,11 @@ export function WaveBanner(props: WaveBannerProps) {
   const isExpanded = Boolean(props.track) || props.playing || props.loading;
 
   return (
-    <div class="ow-root" data-theme={props.theme}>
+    <div
+      class="ow-root"
+      data-theme={props.theme}
+      data-oled={props.oledEnabled && props.theme === 'dark' ? '1' : undefined}
+    >
       <section
         class={`ow-banner ${props.syncPulse ? 'sync-pulse' : ''} ${isExpanded ? '' : 'collapsed'}`}
         aria-label="Моя волна"
