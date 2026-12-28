@@ -6,15 +6,20 @@ export const OUWAVE_SUPPORTERS = new Set<string>(['neketke', 'animej-top']);
 const BADGE_STYLE_ID = 'ouwave-supporter-style';
 const TOOLTIP_ID = 'ouwave-supporter-tooltip';
 
-const PURPLE_LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="16" height="16" fill="none" aria-hidden="true">
+const TOOLTIP_TEXT = 'Этот пользователь поддержал создание ouWave';
+let badgeGradSeq = 0;
+
+function makePurpleLogoSvg(): string {
+  const gradId = `ow-sup-grad-${++badgeGradSeq}`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="5 33 119 57" preserveAspectRatio="xMidYMid meet" fill="none" aria-hidden="true">
   <defs>
-    <linearGradient id="ow-sup-grad" x1="8" y1="30" x2="120" y2="96" gradientUnits="userSpaceOnUse">
+    <linearGradient id="${gradId}" x1="6" y1="34" x2="123" y2="89" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#A855F7" />
       <stop offset="55%" stop-color="#8B5CF6" />
       <stop offset="100%" stop-color="#6D28D9" />
     </linearGradient>
   </defs>
-  <g fill="url(#ow-sup-grad)">
+  <g fill="url(#${gradId})">
     <rect x="6" y="70" width="5.5" height="19" rx="2.75" />
     <rect x="16" y="57" width="6" height="32" rx="3" />
     <rect x="26.5" y="61" width="6" height="28" rx="3" />
@@ -23,44 +28,108 @@ const PURPLE_LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12
     <path d="M60.5 39.2C63.8 36.2 69.2 34 75.5 34C88.2 34 98.7 43.3 100.7 55.5C102.5 54.9 104.5 54.6 106.5 54.6C115.6 54.6 123 62.1 123 71.8C123 81.3 115.5 89 106 89H62C59.8 89 58 87.2 58 85V43.8C58 42.1 58.9 40.5 60.5 39.2Z" />
   </g>
 </svg>`;
+}
+
+const EXCLUDED_ANCESTORS = [
+  'header.header',
+  'header[role="banner"]',
+  '.header__inner',
+  '.headerMenu',
+  '.header__userNav',
+  '.header__userNavMenu',
+  '.header__userNavItem',
+  '.header__moreMenu',
+  '.dropdownMenu',
+  '.dropdownContent',
+  '.profileMenu',
+  '.notifications',
+  '.g-popup',
+  '[role="menu"]',
+  '[role="menuitem"]',
+  'nav.header__navWrapper',
+  '.header__navMenu',
+  '.header__logo',
+  '.profileTabs',
+  '.g-tabs',
+].join(', ');
+
+const MENU_LABELS = new Set<string>([
+  'profile',
+  'профиль',
+  'likes',
+  'лайки',
+  'playlists',
+  'плейлисты',
+  'following',
+  'подписки',
+  'followers',
+  'подписчики',
+  'tracks',
+  'треки',
+  'stations',
+  'станции',
+  'settings',
+  'настройки',
+  'sign out',
+  'выйти',
+]);
 
 const BADGE_CSS = `
   .ouwave-supporter-badge {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 17px;
-    height: 17px;
-    margin-left: 5px;
+    width: 29px;
+    height: 14px;
+    margin-left: 6px;
     vertical-align: middle;
-    cursor: help;
+    cursor: help !important;
+    pointer-events: auto !important;
+    position: relative;
+    z-index: 50;
     flex-shrink: 0;
+    line-height: 0;
     transition: transform 0.14s ease, filter 0.14s ease;
   }
+  .ouwave-supporter-badge--large {
+    width: 42px;
+    height: 20px;
+    margin-left: 9px;
+  }
+  .ouwave-supporter-badge svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
   .ouwave-supporter-badge:hover {
-    transform: scale(1.18);
-    filter: drop-shadow(0 0 6px rgba(168, 85, 247, 0.75));
+    transform: scale(1.14);
+    filter: drop-shadow(0 0 7px rgba(168, 85, 247, 0.8));
   }
   #${TOOLTIP_ID} {
-    position: fixed;
-    z-index: 2147483647;
-    pointer-events: none;
-    padding: 6px 10px;
+    position: fixed !important;
+    z-index: 2147483647 !important;
+    display: block !important;
+    pointer-events: none !important;
+    padding: 7px 11px;
     border-radius: 7px;
     background: #171222;
-    border: 1px solid rgba(168, 85, 247, 0.65);
+    border: 1px solid rgba(168, 85, 247, 0.7);
     color: #f3e8ff;
     font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
     font-size: 12px;
     font-weight: 600;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 12px rgba(139, 92, 246, 0.25);
+    line-height: 1.3;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 12px rgba(139, 92, 246, 0.28);
     white-space: nowrap;
     opacity: 0;
+    visibility: hidden;
     transform: translateY(3px);
-    transition: opacity 0.12s ease, transform 0.12s ease;
+    transition: opacity 0.12s ease, transform 0.12s ease, visibility 0.12s ease;
   }
   #${TOOLTIP_ID}.visible {
     opacity: 1;
+    visibility: visible;
     transform: translateY(0);
   }
 `;
@@ -91,7 +160,7 @@ function ensureStyleAndTooltip(doc: Document): HTMLElement {
   if (!tip) {
     tip = doc.createElement('div');
     tip.id = TOOLTIP_ID;
-    tip.textContent = 'Этот пользователь поддержал создание ouWave';
+    tip.textContent = TOOLTIP_TEXT;
     (doc.body || doc.documentElement).appendChild(tip);
   }
   return tip;
@@ -114,6 +183,7 @@ function getWebiDoc(): Document | null {
 export class SupporterBadges {
   private observer: MutationObserver | null = null;
   private observedDocs = new WeakSet<Document>();
+  private scrollBoundDocs = new WeakSet<Document>();
   private scanTimer: number | null = null;
 
   start(): void {
@@ -140,6 +210,14 @@ export class SupporterBadges {
     });
     mo.observe(doc.body, { childList: true, subtree: true });
     if (doc === document) this.observer = mo;
+    if (!this.scrollBoundDocs.has(doc)) {
+      this.scrollBoundDocs.add(doc);
+      doc.addEventListener(
+        'scroll',
+        () => doc.getElementById(TOOLTIP_ID)?.classList.remove('visible'),
+        { capture: true, passive: true },
+      );
+    }
   }
 
   scanAll(): void {
@@ -151,14 +229,54 @@ export class SupporterBadges {
   private isUsernameAnchor(a: HTMLAnchorElement): boolean {
     if (a.closest('#ouwave-wave-host, #ouwave-eq-host, #ouwave-karaoke-host')) return false;
     if (a.dataset.ouwaveSupporterChecked === '1') return false;
-    // Skip avatar-only links, nav tabs, and huge cards wrapping multiple lines
+    // Skip avatar-only links, header/dropdown menus, nav tabs, and huge cards wrapping multiple lines
     const text = a.textContent?.trim() ?? '';
     if (!text || text.length > 48) return false;
-    if (a.closest('nav.header__navWrapper, .header__navMenu, .header__logo, .profileTabs, .g-tabs')) {
-      return false;
-    }
+    if (MENU_LABELS.has(text.toLowerCase())) return false;
+    if (a.closest(EXCLUDED_ANCESTORS)) return false;
     if (a.querySelector('img, picture, canvas') && !a.querySelector('span')) return false;
     return true;
+  }
+
+  private createBadge(doc: Document, isLarge: boolean): HTMLSpanElement {
+    ensureStyleAndTooltip(doc);
+    const badge = doc.createElement('span');
+    badge.className = isLarge
+      ? 'ouwave-supporter-badge ouwave-supporter-badge--large'
+      : 'ouwave-supporter-badge';
+    badge.setAttribute('role', 'img');
+    badge.setAttribute('aria-label', TOOLTIP_TEXT);
+    badge.innerHTML = makePurpleLogoSvg();
+
+    const showTip = () => {
+      if (!badge.isConnected) return;
+      const tip = ensureStyleAndTooltip(doc);
+      const r = badge.getBoundingClientRect();
+      tip.classList.add('visible');
+      const tipW = tip.offsetWidth || 270;
+      const tipH = tip.offsetHeight || 32;
+      const winW = (doc.defaultView ?? window).innerWidth;
+      const minTopForAbove = doc === document ? tipH + 58 : tipH + 10;
+      const left = Math.max(8, Math.min(winW - tipW - 8, r.left + r.width / 2 - tipW / 2));
+      const top = r.top >= minTopForAbove ? r.top - tipH - 8 : r.bottom + 8;
+      tip.style.left = `${Math.round(left)}px`;
+      tip.style.top = `${Math.round(top)}px`;
+    };
+    const hideTip = () => {
+      doc.getElementById(TOOLTIP_ID)?.classList.remove('visible');
+    };
+
+    badge.addEventListener('pointerenter', showTip);
+    badge.addEventListener('mouseenter', showTip);
+    badge.addEventListener('pointerleave', hideTip);
+    badge.addEventListener('mouseleave', hideTip);
+    badge.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      hideTip();
+    });
+
+    return badge;
   }
 
   private attachBadge(doc: Document, anchor: HTMLAnchorElement): void {
@@ -166,35 +284,8 @@ export class SupporterBadges {
     if (anchor.nextElementSibling?.classList.contains('ouwave-supporter-badge')) return;
     if (anchor.querySelector('.ouwave-supporter-badge')) return;
 
-    const tip = ensureStyleAndTooltip(doc);
-    const badge = doc.createElement('span');
-    badge.className = 'ouwave-supporter-badge';
-    badge.setAttribute('aria-label', 'Этот пользователь поддержал создание ouWave');
-    badge.innerHTML = PURPLE_LOGO_SVG;
-
-    const showTip = () => {
-      const r = badge.getBoundingClientRect();
-      tip.classList.add('visible');
-      const tipW = tip.offsetWidth || 260;
-      const tipH = tip.offsetHeight || 30;
-      const winW = (doc.defaultView ?? window).innerWidth;
-      const left = Math.max(8, Math.min(winW - tipW - 8, r.left + r.width / 2 - tipW / 2));
-      const top = r.top >= tipH + 10 ? r.top - tipH - 8 : r.bottom + 8;
-      tip.style.left = `${Math.round(left)}px`;
-      tip.style.top = `${Math.round(top)}px`;
-    };
-    const hideTip = () => {
-      tip.classList.remove('visible');
-    };
-
-    badge.addEventListener('mouseenter', showTip);
-    badge.addEventListener('mouseleave', hideTip);
-    badge.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-    });
-
-    anchor.after(badge);
+    const isLarge = Boolean(anchor.closest('.profileHeaderInfo__userName, h1'));
+    anchor.after(this.createBadge(doc, isLarge));
   }
 
   private scanDoc(doc: Document): void {
@@ -220,24 +311,12 @@ export class SupporterBadges {
       const h = doc.querySelector<HTMLElement>(
         '.profileHeaderInfo__userName, main h1, #content h1',
       );
-      if (h && !h.querySelector('.ouwave-supporter-badge') && !h.nextElementSibling?.classList.contains('ouwave-supporter-badge')) {
-        const fakeA = h;
-        const tip = ensureStyleAndTooltip(doc);
-        const badge = doc.createElement('span');
-        badge.className = 'ouwave-supporter-badge';
-        badge.setAttribute('aria-label', 'Этот пользователь поддержал создание ouWave');
-        badge.innerHTML = PURPLE_LOGO_SVG;
-        badge.addEventListener('mouseenter', () => {
-          const r = badge.getBoundingClientRect();
-          tip.classList.add('visible');
-          const tipW = tip.offsetWidth || 260;
-          const tipH = tip.offsetHeight || 30;
-          const winW = (doc.defaultView ?? window).innerWidth;
-          tip.style.left = `${Math.round(Math.max(8, Math.min(winW - tipW - 8, r.left + r.width / 2 - tipW / 2)))}px`;
-          tip.style.top = `${Math.round(r.top >= tipH + 10 ? r.top - tipH - 8 : r.bottom + 8)}px`;
-        });
-        badge.addEventListener('mouseleave', () => tip.classList.remove('visible'));
-        fakeA.appendChild(badge);
+      if (
+        h &&
+        !h.querySelector('.ouwave-supporter-badge') &&
+        !h.nextElementSibling?.classList.contains('ouwave-supporter-badge')
+      ) {
+        h.appendChild(this.createBadge(doc, true));
       }
     }
   }
