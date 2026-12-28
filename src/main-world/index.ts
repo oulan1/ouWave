@@ -144,9 +144,15 @@ if (!window.__ouwaveMainInstalled) {
         if (!isTopFrame) break;
         const track = data.track as ScTrack | undefined;
         if (track && track.id && track.permalink_url) {
-          waveStartingUntil = Date.now() + 5500;
-          void playTrackInNativeSc(track).then((ok) => {
-            postToContent({ type: 'PLAY_IN_NATIVE_RESULT', trackId: track.id, ok });
+          waveStartingUntil = Date.now() + 3000;
+          void playTrackInNativeSc(track).then((res) => {
+            postToContent({
+              type: 'PLAY_IN_NATIVE_RESULT',
+              trackId: track.id,
+              ok: res.ok,
+              reason: res.reason,
+              diag: res.diag,
+            });
           });
         }
         break;

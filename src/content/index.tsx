@@ -456,8 +456,14 @@ class OuWaveContentApp {
         const ok = Boolean(data.ok);
         this.loading = false;
         if (!ok && this.waveOwnsBottomBar) {
-          this.showStatus('Не удалось запустить трек в плеере SC — пробую следующий…', 2800);
-          void this.playNext(true);
+          this.playing = false;
+          this.waveOwnsBottomBar = false;
+          const diag = typeof data.diag === 'string' ? ` (${data.diag})` : '';
+          this.showStatus(
+            `Плеер SC не принял автозапуск${diag} — нажмите на название трека выше`,
+            6000,
+          );
+          this.renderWave();
         } else {
           this.renderWave();
         }

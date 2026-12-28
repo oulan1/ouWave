@@ -14,57 +14,103 @@ function normPath(url?: string): string {
 
 interface ScPlayManagerCandidate {
   play?: (...args: unknown[]) => unknown;
+  playSound?: (...args: unknown[]) => unknown;
   pause?: (...args: unknown[]) => unknown;
+  seekTo?: (...args: unknown[]) => unknown;
   getCurrentSound?: () => { id?: number } | null;
+  getCurrentSoundIndex?: () => number;
+  getCurrent?: () => { id?: number } | null;
+}
+
+let cachedManager: ScPlayManagerCandidate | null = null;
+let cachedQueueManager: { add?: (...args: unknown[]) => unknown; play?: (...args: unknown[]) => unknown } | null = null;
+
+function collectWebpackChunkArrays(): { name: string; arr: unknown[] }[] {
+  const out: { name: string; arr: unknown[] }[] = [];
+  const win = window as unknown as Record<string, unknown>;
+  try {
+    for (const k of Object.keys(win)) {
+      if (!/^webpack/i.test(k)) continue;
+      const val = win[k];
+      if (Array.isArray(val)) out.push({ name: k, arr: val });
+    }
+  } catch {
+    // Ignore restricted properties
+  }
+  return out;
 }
 
 /**
- * Discovers SoundCloud's own internal playManager dynamically from loaded webpack modules
- * (zero hardcoded module IDs). Returns null cleanly if SC changes its bundler.
+ * Discovers SoundCloud's own internal playManager dynamically from loaded Webpack 4/5 chunks
+ * (zero hardcoded module IDs, zero page navigation).
  */
-function findWebpackPlayManager(): ScPlayManagerCandidate | null {
-  try {
-    const win = window as unknown as Record<string, unknown>;
-    const jsonp = win.webpackJsonp;
-    if (!Array.isArray(jsonp)) return null;
+function findWebpackPlayManager(): {
+  manager: ScPlayManagerCandidate | null;
+  diag: string;
+} {
+  if (cachedManager) return { manager: cachedManager, diag: 'cached' };
 
-    let reqFn: { c?: Record<string, { exports?: unknown }> } | null = null;
-    jsonp.push([
-      [`__ouwave_probe_${Date.now()}__`],
-      {},
-      (req: { c?: Record<string, { exports?: unknown }> }) => {
-        reqFn = req;
-      },
-    ]);
+  const chunks = collectWebpackChunkArrays();
+  if (chunks.length === 0) {
+    return { manager: null, diag: 'no-webpack-globals' };
+  }
 
-    const cache = (reqFn as { c?: Record<string, { exports?: unknown }> } | null)?.c;
-    if (!cache) return null;
+  let scannedModules = 0;
+  for (const chunk of chunks) {
+    try {
+      let reqFn: { c?: Record<string, { exports?: unknown }> } | null = null;
+      chunk.arr.push([
+        [`__ouwave_probe_${Date.now()}__`],
+        {},
+        (req: { c?: Record<string, { exports?: unknown }> }) => {
+          reqFn = req;
+        },
+      ]);
 
-    for (const key of Object.keys(cache)) {
-      const exp = cache[key]?.exports;
-      if (!exp || (typeof exp !== 'object' && typeof exp !== 'function')) continue;
+      const cache = (reqFn as { c?: Record<string, { exports?: unknown }> } | null)?.c;
+      if (!cache) continue;
 
-      const candidates: unknown[] = [exp];
-      const rec = exp as Record<string, unknown>;
-      if (rec.default) candidates.push(rec.default);
-      if (rec.playManager) candidates.push(rec.playManager);
+      const keys = Object.keys(cache);
+      scannedModules += keys.length;
 
-      for (const c of candidates) {
-        if (!c || typeof c !== 'object') continue;
-        const obj = c as ScPlayManagerCandidate;
-        if (
-          typeof obj.play === 'function' &&
-          typeof obj.getCurrentSound === 'function' &&
-          typeof obj.pause === 'function'
-        ) {
-          return obj;
+      for (const key of keys) {
+        const exp = cache[key]?.exports;
+        if (!exp || (typeof exp !== 'object' && typeof exp !== 'function')) continue;
+
+        const candidates: unknown[] = [exp];
+        const rec = exp as Record<string, unknown>;
+        if (rec.default) candidates.push(rec.default);
+        if (rec.playManager) candidates.push(rec.playManager);
+        if (rec.player) candidates.push(rec.player);
+
+        for (const c of candidates) {
+          if (!c || typeof c !== 'object') continue;
+          const obj = c as ScPlayManagerCandidate;
+          const hasPlay = typeof obj.play === 'function' || typeof obj.playSound === 'function';
+          const hasIdentity =
+            typeof obj.getCurrentSound === 'function' ||
+            typeof obj.getCurrent === 'function' ||
+            typeof obj.getCurrentSoundIndex === 'function';
+          const hasControl = typeof obj.pause === 'function' || typeof obj.seekTo === 'function';
+          if (hasPlay && hasIdentity && hasControl) {
+            cachedManager = obj;
+            console.info('[ouWave] Found native SC playManager via', chunk.name, 'module', key);
+            return { manager: obj, diag: `found:${chunk.name}:${key}` };
+          }
+          if (!cachedQueueManager && typeof (obj as { add?: unknown }).add === 'function' && hasPlay) {
+            cachedQueueManager = obj as { add?: (...args: unknown[]) => unknown; play?: (...args: unknown[]) => unknown };
+          }
         }
       }
+    } catch {
+      // Try next chunk array
     }
-  } catch {
-    // Ignore — strategy 3 SPA fallback will handle playback
   }
-  return null;
+
+  return {
+    manager: null,
+    diag: `chunks=${chunks.map((c) => c.name).join(',')};modules=${scannedModules}`,
+  };
 }
 
 function tryClickExistingCardPlay(targetPath: string): boolean {
@@ -87,114 +133,49 @@ function tryClickExistingCardPlay(targetPath: string): boolean {
   return false;
 }
 
-function getWebiDoc(): Document | null {
-  try {
-    const iframe = document.querySelector<HTMLIFrameElement>(
-      'iframe.webiIframeV2Layout, iframe.webiIframe',
-    );
-    const doc = iframe?.contentDocument;
-    if (!doc || !doc.body) return null;
-    if (doc.location?.pathname?.includes('/pages/standby')) return null;
-    return doc;
-  } catch {
-    return null;
-  }
-}
+/**
+ * Plays a track inside SoundCloud's OWN native player strictly IN-PLACE
+ * (NO tab navigation, NO infinite URL loops!).
+ */
+export async function playTrackInNativeSc(
+  track: ScTrack,
+): Promise<{ ok: boolean; reason?: string; diag?: string }> {
+  const targetPath = normPath(track.permalink_url);
+  if (!targetPath) return { ok: false, reason: 'no-permalink' };
 
-function findTrackHeroPlayBtn(targetPath: string): HTMLElement | null {
-  // 1. Same-origin webiIframe track page
-  const webi = getWebiDoc();
-  if (webi) {
-    const webiPath = normPath(webi.location?.pathname ?? '');
-    if (!targetPath || webiPath === targetPath || webiPath.endsWith(targetPath)) {
-      const headers = webi.querySelectorAll<HTMLElement>('section[aria-label="Track header"]');
-      for (const sec of headers) {
-        for (const btn of sec.querySelectorAll<HTMLElement>('button')) {
-          const r = btn.getBoundingClientRect();
-          if (r.width >= 38 && r.height >= 38 && Math.abs(r.width - r.height) <= 12) {
-            return btn;
+  // Strategy 1: If a playable card for this track is already in the page DOM, click Play (0ms!)
+  if (tryClickExistingCardPlay(targetPath)) {
+    return { ok: true, diag: 'dom-card' };
+  }
+
+  // Strategy 2: Call SoundCloud's internal playManager from loaded Webpack 4/5 modules (0ms, no navigation!)
+  const { manager: pm, diag } = findWebpackPlayManager();
+  if (pm) {
+    const playFn = typeof pm.play === 'function' ? pm.play.bind(pm) : pm.playSound?.bind(pm);
+    if (playFn) {
+      const soundArgs: unknown[] = [
+        track.permalink_url,
+        track.id,
+        `soundcloud:tracks:${track.id}`,
+        track,
+      ];
+      for (const arg of soundArgs) {
+        try {
+          playFn(arg);
+          await new Promise((r) => setTimeout(r, 140));
+          const cur = pm.getCurrentSound?.() ?? pm.getCurrent?.();
+          if (cur && cur.id === track.id) {
+            return { ok: true, diag: 'playManager' };
           }
+        } catch {
+          // Try next argument format
         }
       }
+      console.info('[ouWave] playManager found but rejected args:', diag);
+      return { ok: false, reason: 'playmanager-rejected', diag };
     }
   }
 
-  // 2. Classic SoundCloud track page hero
-  if (!targetPath || normPath(location.pathname) === targetPath) {
-    const btn = document.querySelector<HTMLElement>(
-      '.fullListenHero .sc-button-play, .soundHeader .sc-button-play, #content .fullListenHero .playButton',
-    );
-    if (btn) return btn;
-  }
-
-  return null;
-}
-
-let activeAttemptId = 0;
-
-function navigateSpaSilent(pathAndSearch: string): void {
-  history.pushState({}, '', pathAndSearch);
-  window.dispatchEvent(new PopStateEvent('popstate'));
-}
-
-/**
- * Starts a track inside SoundCloud's OWN native player so plays, listening history (/you/history),
- * Your Playback year-in-review, mobile sync, waveforms, and bottom bar are 100% genuine SC!
- */
-export async function playTrackInNativeSc(track: ScTrack): Promise<boolean> {
-  const attemptId = ++activeAttemptId;
-  const targetPath = normPath(track.permalink_url);
-  if (!targetPath) return false;
-
-  // Strategy 1: If track card is already rendered on the current page, click it directly (0ms, no navigation!)
-  if (tryClickExistingCardPlay(targetPath)) {
-    return true;
-  }
-
-  // Strategy 2: Call SoundCloud's internal playManager via loaded webpack module table (0ms, no navigation!)
-  const pm = findWebpackPlayManager();
-  if (pm && typeof pm.play === 'function') {
-    for (const arg of [track.permalink_url, track.id, track]) {
-      try {
-        pm.play(arg);
-        await new Promise((r) => setTimeout(r, 120));
-        if (attemptId !== activeAttemptId) return false;
-        const cur = pm.getCurrentSound?.();
-        if (cur && cur.id === track.id) return true;
-      } catch {
-        // Try next arg format or Strategy 3
-      }
-    }
-  }
-
-  // Strategy 3: Universal guaranteed fallback — briefly SPA-navigate to the track page, click SC's native Play button,
-  // and smoothly return to the feed/discover page!
-  const returnUrl = location.pathname + location.search + location.hash;
-  const wasOnTarget = normPath(location.pathname) === targetPath;
-
-  if (!wasOnTarget) {
-    navigateSpaSilent(targetPath);
-  }
-
-  const deadline = Date.now() + 4000;
-  let clicked = false;
-  while (Date.now() < deadline && attemptId === activeAttemptId) {
-    const btn = findTrackHeroPlayBtn(targetPath);
-    if (btn) {
-      btn.click();
-      clicked = true;
-      break;
-    }
-    await new Promise((r) => setTimeout(r, 120));
-  }
-
-  if (!wasOnTarget && attemptId === activeAttemptId) {
-    // Allow SC's player a moment to lock the track before returning to /discover
-    await new Promise((r) => setTimeout(r, 220));
-    if (attemptId === activeAttemptId && normPath(location.pathname) === targetPath) {
-      navigateSpaSilent(returnUrl);
-    }
-  }
-
-  return clicked;
+  console.info('[ouWave] Native playManager not found:', diag);
+  return { ok: false, reason: 'no-native-controller', diag };
 }
