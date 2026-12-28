@@ -6,7 +6,7 @@
 
 **Нативная «Моя волна», 10-полосный эквалайзер, режим оптимизации ОЗУ и полный русификатор для SoundCloud**
 
-[![Version](https://img.shields.io/badge/version-2.3.1-8B5CF6?style=flat-square)](https://github.com/oulan1/ouWave/releases)
+[![Version](https://img.shields.io/badge/version-2.3.2-8B5CF6?style=flat-square)](https://github.com/oulan1/ouWave/releases)
 [![Manifest V3](https://img.shields.io/badge/Manifest-V3-6D28D9?style=flat-square)](https://developer.chrome.com/docs/extensions/mv3/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square)](https://www.typescriptlang.org/)
 [![Browsers](https://img.shields.io/badge/Chrome%20%7C%20Edge%20%7C%20Brave%20%7C%20Opera-supported-A855F7?style=flat-square)](https://github.com/oulan1/ouWave/releases/latest)
@@ -54,8 +54,8 @@
 | Перемотка назад `< 30 сек` | `0` | `0` | Без начисления |
 | Дослушал до конца (`≥ 80%`) | `+2` | `+1` | Кулдаун `48 ч` |
 | Скип после середины (`50% – 80%`) | `0` | `0` | — |
-| Скип в середине (`15 сек – 50%`) | `-0.5` | `0` | — |
-| Мгновенный скип (`0 – 15 сек`) | `-2` | `-1` | Кулдаун `30 дней` |
+| Скип в середине (`15 сек – 50%`) | `0` | `0` | Без штрафа (только явный 👎 минусует) |
+| Мгновенный скип (`0 – 15 сек`) | `0` | `0` | Без штрафа и кулдауна |
 | Дизлайк («Не моё») | `-4` | `-1.5` | Перманентный бан трека; **3 дизлайка → авто-мьют артиста** |
 
 **Защита от однообразия:** один артист не встречается чаще раза в 7 треков (в «Любимое» — через 4), не более 2 треков одного жанра подряд и не более 40% одного жанра в окне из 10 треков (если не зафиксирован ровно один жанр).

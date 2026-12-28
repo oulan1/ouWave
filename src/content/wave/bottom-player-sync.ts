@@ -1,4 +1,3 @@
-import { upgradeArtworkUrl } from '../../shared/sc-api';
 import type { ScTrack } from '../../shared/types';
 
 export interface BottomPlayerState {
@@ -400,11 +399,11 @@ export class BottomPlayerSync {
     // Wave sibling badge (leaves SoundCloud's native React badge 100% untouched!)
     const badge = this.ensureWaveBadge(root);
     if (badge) {
-      const primaryArt = upgradeArtworkUrl(
-        state.track.artwork_url || state.track.user?.avatar_url,
-        't300x300',
-      );
-      const fallbackArt = state.track.artwork_url || state.track.user?.avatar_url || '';
+      const primaryArt = state.track.artwork_url || state.track.user?.avatar_url || '';
+      const fallbackArt =
+        state.track.artwork_url && state.track.user?.avatar_url
+          ? state.track.user.avatar_url
+          : '';
       const img = badge.querySelector<HTMLImageElement>('.ouwave-badge-art');
       if (img && img.dataset.owTrackId !== String(state.track.id)) {
         img.dataset.owTrackId = String(state.track.id);
@@ -416,7 +415,7 @@ export class BottomPlayerSync {
             img.src = fb;
           }
         };
-        img.src = primaryArt || fallbackArt;
+        img.src = primaryArt;
       }
 
       const artistEl = badge.querySelector<HTMLAnchorElement>('.ouwave-badge-artist');

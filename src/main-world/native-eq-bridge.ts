@@ -2,18 +2,6 @@ import { EqualizerAudioEngine } from '../shared/eq-engine';
 import { DEFAULT_EQ_SETTINGS } from '../shared/eq-presets';
 import type { EqualizerSettings, NativeEqStatus } from '../shared/types';
 
-function isSoundCloudCdnUrl(raw: string): boolean {
-  try {
-    const parsed = new URL(raw, location.origin);
-    return (
-      parsed.hostname.endsWith('.sndcdn.com') ||
-      parsed.hostname.endsWith('.soundcloud.cloud')
-    );
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Hooks SoundCloud's native playback in MAIN world (both top frame and webiIframe):
  * 1. MSE blob: / same-origin / CORS-enabled <audio> elements via MediaElementAudioSourceNode
@@ -32,8 +20,6 @@ export class NativeEqBridge {
   private knownElements = new Set<HTMLAudioElement>();
   private hookedElements = new WeakSet<HTMLAudioElement>();
   private skippedElements = new WeakSet<HTMLAudioElement>();
-  private corsFailedOrigins = new Set<string>();
-  private recoveryBoundEls = new WeakSet<HTMLAudioElement>();
   private onStatus: (status: NativeEqStatus) => void;
   private onNativePlay: () => void;
   private onPlayState?: (state: {
@@ -97,63 +83,13 @@ export class NativeEqBridge {
     }
   }
 
-  private bindCorsRecovery(el: HTMLAudioElement, origSrc: string, origin: string): void {
-    if (this.recoveryBoundEls.has(el)) return;
-    this.recoveryBoundEls.add(el);
-    const onError = () => {
-      if (el.crossOrigin !== 'anonymous') return;
-      this.corsFailedOrigins.add(origin);
-      el.removeAttribute('crossorigin');
-      try {
-        el.src = origSrc;
-        el.load();
-        if (!el.paused) void el.play().catch(() => {});
-      } catch {
-        // Ignore reload error
-      }
-    };
-    el.addEventListener('error', onError, { once: true });
-  }
-
   install(): void {
     if (this.installed) return;
     this.installed = true;
     const self = this;
 
-    // 1. Safe crossOrigin opt-in for SC CDN progressive <audio> streams (with instant rollback on error)
-    const srcDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
-    if (srcDesc?.set && srcDesc.get) {
-      const origSet = srcDesc.set;
-      const origGet = srcDesc.get;
-      Object.defineProperty(HTMLMediaElement.prototype, 'src', {
-        configurable: true,
-        enumerable: srcDesc.enumerable ?? true,
-        get() {
-          return origGet.call(this);
-        },
-        set(val: string) {
-          if (
-            this instanceof HTMLAudioElement &&
-            this.getAttribute('data-ouwave-player') !== 'true' &&
-            typeof val === 'string' &&
-            isSoundCloudCdnUrl(val)
-          ) {
-            try {
-              const origin = new URL(val, location.origin).origin;
-              if (!this.crossOrigin && !self.corsFailedOrigins.has(origin)) {
-                this.crossOrigin = 'anonymous';
-                self.bindCorsRecovery(this, val, origin);
-              }
-            } catch {
-              // Ignore URL errors
-            }
-          }
-          origSet.call(this, val);
-        },
-      });
-    }
-
-    // 2. Patch HTMLMediaElement.prototype.play for detached <audio> discovery & EQ attach
+    // 1. Patch HTMLMediaElement.prototype.play for detached <audio> discovery & safe EQ attach
+    // (Do NOT mutate crossOrigin in the src setter, as strict CDN streams may fail to load!)
     const origPlay = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function patchedPlay(
       this: HTMLMediaElement,

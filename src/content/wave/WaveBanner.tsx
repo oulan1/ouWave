@@ -240,18 +240,15 @@ export function WaveBanner(props: WaveBannerProps) {
   const progressPct = props.duration > 0 ? Math.min(100, (props.currentTime / props.duration) * 100) : 0;
   const bufferPct = props.duration > 0 ? Math.min(100, (props.buffered / props.duration) * 100) : 0;
 
-  const [artFallbackIdx, setArtFallbackIdx] = useState(0);
+  const [failedArtUrls, setFailedArtUrls] = useState<string[]>([]);
+  // Try reliable unmodified SC URL (-large) FIRST if t300x300 fails, never blank out with stale index state
   const artCandidates = [
-    upgradeArtworkUrl(props.track?.artwork_url, 't300x300'),
     props.track?.artwork_url ?? '',
-    upgradeArtworkUrl(props.track?.user?.avatar_url, 't300x300'),
+    upgradeArtworkUrl(props.track?.artwork_url, 't300x300'),
     props.track?.user?.avatar_url ?? '',
+    upgradeArtworkUrl(props.track?.user?.avatar_url, 't300x300'),
   ].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx);
-  const artwork = artCandidates[artFallbackIdx] ?? '';
-
-  useEffect(() => {
-    setArtFallbackIdx(0);
-  }, [props.track?.id]);
+  const artwork = artCandidates.find((u) => !failedArtUrls.includes(u)) ?? '';
 
   const visibleGenres = genreQuery.trim()
     ? SC_GENRES.filter((g) => g.toLowerCase().includes(genreQuery.trim().toLowerCase()))
@@ -354,10 +351,15 @@ export function WaveBanner(props: WaveBannerProps) {
             <div class="ow-art">
               {artwork ? (
                 <img
+                  key={artwork}
                   src={artwork}
                   alt=""
                   loading="eager"
-                  onError={() => setArtFallbackIdx((i) => i + 1)}
+                  onError={() =>
+                    setFailedArtUrls((prev) =>
+                      prev.includes(artwork) ? prev : [...prev.slice(-15), artwork],
+                    )
+                  }
                 />
               ) : (
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="#ff5500" opacity="0.8">

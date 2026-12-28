@@ -11,7 +11,6 @@ import {
   resetDbConnectionForTests,
 } from '../src/shared/db';
 import {
-  COOLDOWN_EARLY_SKIP_MS,
   COOLDOWN_FINISHED_MS,
   scoreColdStart,
   scoreDislike,
@@ -64,15 +63,15 @@ describe('scoring engine', () => {
       outcome: 'skip_late',
     });
     expect(scorePlaybackEnd(40, 200)).toMatchObject({
-      artistDelta: -0.5,
+      artistDelta: 0,
       genreTagDelta: 0,
       cooldownMs: 0,
       outcome: 'skip_mid',
     });
     expect(scorePlaybackEnd(10, 200)).toMatchObject({
-      artistDelta: -2,
-      genreTagDelta: -1,
-      cooldownMs: COOLDOWN_EARLY_SKIP_MS,
+      artistDelta: 0,
+      genreTagDelta: 0,
+      cooldownMs: 0,
       outcome: 'skip_early',
     });
   });

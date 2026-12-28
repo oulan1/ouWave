@@ -58,9 +58,8 @@ export function scoreReplay(alreadyRewardedThisPlay: boolean): ScoreDelta {
 /**
  * Playback completion / skip scoring table:
  * - >= 80%: artist +2, genre/tags +1, cooldown 48h
- * - 50% - 80%: artist 0, genre/tags 0
- * - 15s - 50%: artist -0.5, genre/tags 0
- * - 0 - 15s: artist -2, genre/tags -1, cooldown 30 days
+ * - < 80% (any skip or fast-forward): artist 0, genre/tags 0, no penalty/cooldown
+ *   so casually flipping tracks never harms genres or artists.
  */
 export function scorePlaybackEnd(listenedSeconds: number, durationSeconds: number): ScoreDelta {
   const safeDuration = Math.max(durationSeconds, 1);
@@ -84,16 +83,16 @@ export function scorePlaybackEnd(listenedSeconds: number, durationSeconds: numbe
   }
   if (listenedSeconds >= 15) {
     return {
-      artistDelta: -0.5,
+      artistDelta: 0,
       genreTagDelta: 0,
       cooldownMs: 0,
       outcome: 'skip_mid',
     };
   }
   return {
-    artistDelta: -2,
-    genreTagDelta: -1,
-    cooldownMs: COOLDOWN_EARLY_SKIP_MS,
+    artistDelta: 0,
+    genreTagDelta: 0,
+    cooldownMs: 0,
     outcome: 'skip_early',
   };
 }

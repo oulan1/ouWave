@@ -916,14 +916,19 @@ class OuWaveContentApp {
   private async finalizeCurrentTrackScoring(): Promise<void> {
     if (!this.currentTrack || !this.player) return;
     const stats = this.player.getListenedStats();
-    const delta = scorePlaybackEnd(stats.listenedSeconds, stats.durationSeconds);
-    await this.applyTrackWeights(
-      this.currentTrack,
-      delta.artistDelta,
-      delta.genreTagDelta,
-      delta.cooldownMs,
-      delta.outcome,
-    );
+    // In taste-only mode, ONLY explicit Like (👍) / Dislike (👎) buttons modify weights!
+    if (!this.tasteOnlyMode) {
+      const delta = scorePlaybackEnd(stats.listenedSeconds, stats.durationSeconds);
+      if (delta.artistDelta !== 0 || delta.genreTagDelta !== 0 || delta.cooldownMs > 0) {
+        await this.applyTrackWeights(
+          this.currentTrack,
+          delta.artistDelta,
+          delta.genreTagDelta,
+          delta.cooldownMs,
+          delta.outcome,
+        );
+      }
+    }
     await recordListenEvent({
       seconds: stats.listenedSeconds,
       artist: this.currentTrack.user?.username ?? '',
@@ -933,7 +938,7 @@ class OuWaveContentApp {
   }
 
   private async handleSeekBack(deltaSeconds: number): Promise<void> {
-    if (!this.currentTrack) return;
+    if (this.tasteOnlyMode || !this.currentTrack) return;
     const delta = scoreSeekBack(deltaSeconds, this.rewardedSeekOrReplay);
     if (delta.artistDelta === 0 && delta.genreTagDelta === 0) return;
     this.rewardedSeekOrReplay = true;
@@ -942,7 +947,9 @@ class OuWaveContentApp {
 
   private async handleTrackFinished(): Promise<void> {
     if (this.currentTrack) {
-      await this.applyTrackWeights(this.currentTrack, 2, 1, 48 * 60 * 60 * 1000, 'finished');
+      if (!this.tasteOnlyMode) {
+        await this.applyTrackWeights(this.currentTrack, 2, 1, 48 * 60 * 60 * 1000, 'finished');
+      }
       const st = this.player?.getListenedStats();
       await recordListenEvent({
         seconds: st?.listenedSeconds ?? this.currentTrack.duration / 1000,
@@ -976,10 +983,7 @@ class OuWaveContentApp {
           title: stream.track.title,
           artist: stream.track.user?.username ?? '',
           artistId: stream.track.user_id,
-          artworkUrl: upgradeArtworkUrl(
-            stream.track.artwork_url || stream.track.user?.avatar_url,
-            't300x300',
-          ),
+          artworkUrl: stream.track.artwork_url || stream.track.user?.avatar_url || '',
           permalinkUrl: stream.track.permalink_url,
           artistUrl: stream.track.user?.permalink_url ?? '',
           duration: stream.track.duration,
@@ -1027,9 +1031,14 @@ class OuWaveContentApp {
       // Mutual pause native SC player when resuming My Wave
       this.waveOwnsBottomBar = true;
       this.postToMain({ type: 'PAUSE_NATIVE' });
-      // Reward replay if restarted near the end
+      // Reward replay if restarted near the end (disabled in taste-only mode)
       const st = player.getListenedStats();
-      if (st.durationSeconds > 0 && player.audio.currentTime < 2 && st.maxTime > st.durationSeconds * 0.8) {
+      if (
+        !this.tasteOnlyMode &&
+        st.durationSeconds > 0 &&
+        player.audio.currentTime < 2 &&
+        st.maxTime > st.durationSeconds * 0.8
+      ) {
         const d = scoreReplay(this.rewardedSeekOrReplay);
         if (d.artistDelta > 0) {
           this.rewardedSeekOrReplay = true;
@@ -1093,10 +1102,12 @@ class OuWaveContentApp {
   private async playPrevious(): Promise<void> {
     if (this.player && this.player.audio.currentTime > 5) {
       this.player.seekTo(0);
-      const d = scoreReplay(this.rewardedSeekOrReplay);
-      if (d.artistDelta > 0 && this.currentTrack) {
-        this.rewardedSeekOrReplay = true;
-        await this.applyTrackWeights(this.currentTrack, d.artistDelta, d.genreTagDelta);
+      if (!this.tasteOnlyMode) {
+        const d = scoreReplay(this.rewardedSeekOrReplay);
+        if (d.artistDelta > 0 && this.currentTrack) {
+          this.rewardedSeekOrReplay = true;
+          await this.applyTrackWeights(this.currentTrack, d.artistDelta, d.genreTagDelta);
+        }
       }
       return;
     }
@@ -1457,6 +1468,7 @@ class OuWaveContentApp {
       if (track) this.rememberSeenTrack(track);
     }
     if (!track) return;
+    if (this.tasteOnlyMode) return;
     const delta = liked ? scoreLike() : scoreUnlike();
     // Passive non-Wave likes carry 0.5x weight so active Wave listening stays dominant
     await this.applyTrackWeights(
@@ -1473,15 +1485,19 @@ class OuWaveContentApp {
     if (!this.nativeLearnTrack || this.nativeLearnFinalized) return;
     if (this.nativeLearnListened < 3) return; // ignore brief transient buffers
     this.nativeLearnFinalized = true;
-    const delta = scorePlaybackEnd(this.nativeLearnListened, this.nativeLearnDuration || 180);
-    // Passive non-Wave listens carry 0.5x weight
-    await this.applyTrackWeights(
-      this.nativeLearnTrack,
-      delta.artistDelta * 0.5,
-      delta.genreTagDelta * 0.5,
-      delta.cooldownMs,
-      delta.outcome,
-    );
+    if (!this.tasteOnlyMode) {
+      const delta = scorePlaybackEnd(this.nativeLearnListened, this.nativeLearnDuration || 180);
+      if (delta.artistDelta !== 0 || delta.genreTagDelta !== 0 || delta.cooldownMs > 0) {
+        // Passive non-Wave listens carry 0.5x weight
+        await this.applyTrackWeights(
+          this.nativeLearnTrack,
+          delta.artistDelta * 0.5,
+          delta.genreTagDelta * 0.5,
+          delta.cooldownMs,
+          delta.outcome,
+        );
+      }
+    }
     await recordListenEvent({
       seconds: this.nativeLearnListened,
       artist: this.nativeLearnTrack.user?.username ?? '',
@@ -1574,10 +1590,7 @@ class OuWaveContentApp {
     const artist = usePage ? pageMeta!.artist : bottomMeta?.artist || pageMeta?.artist || '';
     const knownKey = `${artist.trim().toLowerCase()}|${title.trim().toLowerCase()}`;
     const knownTrackObj = this.knownTracksByKey.get(knownKey);
-    const knownArt = upgradeArtworkUrl(
-      knownTrackObj?.artwork_url || knownTrackObj?.user?.avatar_url,
-      't300x300',
-    );
+    const knownArt = knownTrackObj?.artwork_url || knownTrackObj?.user?.avatar_url || '';
     const artworkUrl =
       (usePage ? readTrackPageArtwork() : '') ||
       bottomMeta?.artworkUrl ||
