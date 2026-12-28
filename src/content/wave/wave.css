@@ -334,11 +334,16 @@
   min-width: 0;
 }
 
-.ow-title {
+.ow-title,
+.ow-title:link,
+.ow-title:visited,
+.ow-title:focus,
+.ow-title:active {
   font-size: 20px;
   font-weight: 700;
   color: var(--ow-text);
   text-decoration: none;
+  outline: none;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -348,10 +353,15 @@
   color: var(--ow-accent);
 }
 
-.ow-artist {
+.ow-artist,
+.ow-artist:link,
+.ow-artist:visited,
+.ow-artist:focus,
+.ow-artist:active {
   font-size: 14px;
   color: var(--ow-text-secondary);
   text-decoration: none;
+  outline: none;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

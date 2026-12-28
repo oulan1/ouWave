@@ -1014,7 +1014,7 @@ class OuWaveContentApp {
     this.renderWave();
     void this.loadWaveLyrics(stream.track);
     void extractArtworkPalette(
-      upgradeArtworkUrl(stream.track.artwork_url || stream.track.user?.avatar_url, 't300x300'),
+      stream.track.artwork_url || stream.track.user?.avatar_url || '',
     ).then((pal) => {
       if (this.currentTrack?.id === stream.track.id) {
         this.currentPalette = pal;
@@ -1342,7 +1342,7 @@ class OuWaveContentApp {
         ...this.karaokeTarget,
         title: track.title,
         artist: track.user?.username ?? '',
-        artworkUrl: upgradeArtworkUrl(track.artwork_url || track.user?.avatar_url, 't200x200'),
+        artworkUrl: track.artwork_url || track.user?.avatar_url || '',
         accentColor: this.currentPalette.primary,
         lyrics: found,
         loading: false,

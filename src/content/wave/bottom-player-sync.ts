@@ -159,29 +159,47 @@ export class BottomPlayerSync {
         flex: 1;
         line-height: 1.25;
       }
-      .ouwave-badge-artist {
+      .ouwave-badge-artist,
+      .ouwave-badge-artist:link,
+      .ouwave-badge-artist:visited,
+      .ouwave-badge-artist:focus,
+      .ouwave-badge-artist:active {
         font-size: 11px;
-        color: #999;
-        text-decoration: none;
+        color: #999 !important;
+        text-decoration: none !important;
+        outline: none !important;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
         cursor: pointer;
       }
-      .ouwave-badge-artist:hover { color: #ccc; }
-      .ouwave-badge-title {
+      .ouwave-badge-artist:hover { color: #ccc !important; }
+      .ouwave-badge-title,
+      .ouwave-badge-title:link,
+      .ouwave-badge-title:visited,
+      .ouwave-badge-title:focus,
+      .ouwave-badge-title:active {
         font-size: 12px;
-        color: #fff;
+        color: #fff !important;
         font-weight: 500;
-        text-decoration: none;
+        text-decoration: none !important;
+        outline: none !important;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
         cursor: pointer;
       }
-      .ouwave-badge-title:hover { color: #ff5500; }
-      body.theme-light .ouwave-badge-title { color: #121212; }
-      body.theme-light .ouwave-badge-artist { color: #666; }
+      .ouwave-badge-title:hover { color: #ff5500 !important; }
+      body.theme-light .ouwave-badge-title,
+      body.theme-light .ouwave-badge-title:link,
+      body.theme-light .ouwave-badge-title:visited,
+      body.theme-light .ouwave-badge-title:focus,
+      body.theme-light .ouwave-badge-title:active { color: #121212 !important; }
+      body.theme-light .ouwave-badge-artist,
+      body.theme-light .ouwave-badge-artist:link,
+      body.theme-light .ouwave-badge-artist:visited,
+      body.theme-light .ouwave-badge-artist:focus,
+      body.theme-light .ouwave-badge-artist:active { color: #666 !important; }
       .ouwave-badge-like {
         background: transparent;
         border: none;

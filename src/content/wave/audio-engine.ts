@@ -1,7 +1,6 @@
 import Hls from 'hls.js';
 import { EqualizerAudioEngine } from '../../shared/eq-engine';
 import { DEFAULT_EQ_SETTINGS } from '../../shared/eq-presets';
-import { upgradeArtworkUrl } from '../../shared/sc-api';
 import type {
   EqualizerSettings,
   ResolvedTrackStream,
@@ -157,13 +156,14 @@ export class WaveAudioPlayer {
 
   private updateMediaMetadata(stream: ResolvedTrackStream): void {
     if (!('mediaSession' in navigator)) return;
-    const art = upgradeArtworkUrl(stream.track.artwork_url || stream.track.user?.avatar_url, 't500x500');
+    // Reuse the single canonical SC artwork URL so sndcdn.com isn't hit with extra size variants
+    const art = stream.track.artwork_url || stream.track.user?.avatar_url || '';
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: stream.track.title,
         artist: stream.track.user?.username ?? 'SoundCloud',
         album: 'Моя волна',
-        artwork: art ? [{ src: art, sizes: '500x500', type: 'image/jpeg' }] : [],
+        artwork: art ? [{ src: art, sizes: '100x100', type: 'image/jpeg' }] : [],
       });
     } catch {
       // Ignore metadata errors

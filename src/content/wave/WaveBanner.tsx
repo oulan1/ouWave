@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { ACTIVITY_OPTIONS, LANGUAGE_OPTIONS, MOOD_OPTIONS, SC_GENRES } from '../../shared/genres';
-import { upgradeArtworkUrl } from '../../shared/sc-api';
 import type {
   ActivityMode,
   LanguageFilter,
@@ -236,12 +235,10 @@ export function WaveBanner(props: WaveBannerProps) {
   const bufferPct = props.duration > 0 ? Math.min(100, (props.buffered / props.duration) * 100) : 0;
 
   const [failedArtUrls, setFailedArtUrls] = useState<string[]>([]);
-  // Try reliable unmodified SC URL (-large) FIRST if t300x300 fails, never blank out with stale index state
+  // Reuse the single canonical SC artwork URL first so we never hammer sndcdn.com with 3 size variants
   const artCandidates = [
     props.track?.artwork_url ?? '',
-    upgradeArtworkUrl(props.track?.artwork_url, 't300x300'),
     props.track?.user?.avatar_url ?? '',
-    upgradeArtworkUrl(props.track?.user?.avatar_url, 't300x300'),
   ].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx);
   const artwork = artCandidates.find((u) => !failedArtUrls.includes(u)) ?? '';
 

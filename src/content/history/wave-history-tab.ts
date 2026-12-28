@@ -153,27 +153,39 @@ const PANEL_CSS = `
     flex-direction: column;
     gap: 2px;
   }
-  .wh-artist {
+  .wh-artist,
+  .wh-artist:link,
+  .wh-artist:visited,
+  .wh-artist:focus,
+  .wh-artist:active {
     font-size: 12px;
     color: #999;
     text-decoration: none;
+    outline: none;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     width: fit-content;
     max-width: 100%;
   }
-  .wh-wrap[data-theme="light"] .wh-artist {
+  .wh-wrap[data-theme="light"] .wh-artist,
+  .wh-wrap[data-theme="light"] .wh-artist:link,
+  .wh-wrap[data-theme="light"] .wh-artist:visited {
     color: #666;
   }
   .wh-artist:hover {
     color: #ff5500;
   }
-  .wh-track {
+  .wh-track,
+  .wh-track:link,
+  .wh-track:visited,
+  .wh-track:focus,
+  .wh-track:active {
     font-size: 14px;
     font-weight: 500;
     color: inherit;
     text-decoration: none;
+    outline: none;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -258,10 +270,44 @@ export class WaveHistoryTab {
   private host: HTMLDivElement | null = null;
   private wrap: HTMLDivElement | null = null;
   private hiddenSiblings: HTMLElement[] = [];
+  private imgObserver: IntersectionObserver | null = null;
+  private imgQueue: { img: HTMLImageElement; url: string; attempt: number }[] = [];
+  private imgInFlight = 0;
   private handlers: WaveHistoryTabHandlers;
 
   constructor(handlers: WaveHistoryTabHandlers) {
     this.handlers = handlers;
+  }
+
+  private pumpImageQueue(): void {
+    // Cap parallel sndcdn.com TLS connections to 3 so ISP/DPI doesn't reset bursts
+    while (this.imgInFlight < 3 && this.imgQueue.length > 0) {
+      const task = this.imgQueue.shift()!;
+      if (!task.img.isConnected) continue;
+      this.imgInFlight += 1;
+      const finish = () => {
+        this.imgInFlight = Math.max(0, this.imgInFlight - 1);
+        this.pumpImageQueue();
+      };
+      task.img.onload = () => {
+        task.img.style.display = 'block';
+        finish();
+      };
+      task.img.onerror = () => {
+        task.img.style.display = 'none';
+        finish();
+        if (task.attempt < 2 && task.img.isConnected) {
+          const delay = task.attempt === 0 ? 600 : 1400;
+          window.setTimeout(() => {
+            if (task.img.isConnected) {
+              this.imgQueue.push({ ...task, attempt: task.attempt + 1 });
+              this.pumpImageQueue();
+            }
+          }, delay);
+        }
+      };
+      task.img.src = task.url;
+    }
   }
 
   private ensureTabStyle(): void {
@@ -450,6 +496,32 @@ export class WaveHistoryTab {
     const list = document.createElement('div');
     list.className = 'wh-list';
 
+    this.imgObserver?.disconnect();
+    this.imgQueue = [];
+    this.imgInFlight = 0;
+    const queuedImgs = new WeakSet<HTMLImageElement>();
+    const enqueueImg = (img: HTMLImageElement, url: string) => {
+      if (queuedImgs.has(img)) return;
+      queuedImgs.add(img);
+      this.imgQueue.push({ img, url, attempt: 0 });
+      this.pumpImageQueue();
+    };
+    this.imgObserver =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              for (const entry of entries) {
+                if (!entry.isIntersecting) continue;
+                const img = entry.target as HTMLImageElement;
+                const url = img.dataset.owSrc;
+                this.imgObserver?.unobserve(img);
+                if (url) enqueueImg(img, url);
+              }
+            },
+            { rootMargin: '180px' },
+          )
+        : null;
+
     for (const item of items) {
       const row = document.createElement('div');
       row.className = 'wh-row';
@@ -470,16 +542,14 @@ export class WaveHistoryTab {
         const img = document.createElement('img');
         img.className = 'wh-art';
         img.alt = '';
-        img.loading = 'lazy';
         img.style.display = 'none';
-        img.onload = () => {
-          img.style.display = 'block';
-        };
-        img.onerror = () => {
-          img.style.display = 'none';
-        };
-        img.src = item.artworkUrl;
+        img.dataset.owSrc = item.artworkUrl;
         artWrap.appendChild(img);
+        if (this.imgObserver) {
+          this.imgObserver.observe(img);
+        } else {
+          enqueueImg(img, item.artworkUrl);
+        }
       }
 
       const meta = document.createElement('div');
