@@ -141,6 +141,25 @@ export function translateDynamicString(input: string): string | null {
     return 'Язык: Русский (ouWave)';
   }
 
+  // "Comment at 0:23" -> "Комментарий на 0:23"
+  const commentAtMatch = trimmed.match(/^Comment\s+at\s+(\d{1,2}:\d{2}(?::\d{2})?)$/i);
+  if (commentAtMatch) {
+    return `Комментарий на ${commentAtMatch[1]}`;
+  }
+
+  // "at 0:06" -> "на 0:06"
+  const atTimeMatch = trimmed.match(/^at\s+(\d{1,2}:\d{2}(?::\d{2})?)$/i);
+  if (atTimeMatch) {
+    return `на ${atTimeMatch[1]}`;
+  }
+
+  // "23 COMMENTS" / "23 comments"
+  const upperCommentsMatch = trimmed.match(/^([\d,.\s]+)\s+COMMENTS$/);
+  if (upperCommentsMatch) {
+    const num = Number.parseFloat(upperCommentsMatch[1].replace(/[,\s]/g, ''));
+    return `${upperCommentsMatch[1].trim()} ${pluralRu(num, 'КОММЕНТАРИЙ', 'КОММЕНТАРИЯ', 'КОММЕНТАРИЕВ')}`;
+  }
+
   // "0% of uploads used" / "35% of uploads used"
   const uploadsPctMatch = trimmed.match(/^(\d+(?:\.\d+)?)%\s+of\s+uploads\s+used$/i);
   if (uploadsPctMatch) {

@@ -67,9 +67,9 @@ import { KaraokeOverlay } from './lyrics/KaraokeOverlay';
 import karaokeCss from './lyrics/karaoke.css';
 import { observeSiteTheme, type SiteTheme } from './theme';
 import { WaveAudioPlayer } from './wave/audio-engine';
-import { BottomPlayerSync } from './wave/bottom-player-sync';
+import { BottomPlayerSync, readSoundCloudVolume } from './wave/bottom-player-sync';
 import { DEFAULT_SC_PALETTE, extractArtworkPalette, type WavePalette } from './wave/palette';
-import { TrackPageSync, readTrackPageMeta } from './wave/track-page-sync';
+import { TrackPageSync, readBottomPlayerMeta, readTrackPageMeta } from './wave/track-page-sync';
 import { WaveBanner } from './wave/WaveBanner';
 import waveCss from './wave/wave.css';
 
@@ -131,6 +131,8 @@ class OuWaveContentApp {
   private waveLyricsTrackId: number | null = null;
   private pageLyrics: ParsedLyrics | null = null;
   private pageLyricsKey = '';
+  private bottomNativeLyrics: ParsedLyrics | null = null;
+  private bottomNativeLyricsKey = '';
   private karaokeTarget: {
     title: string;
     artist: string;
@@ -291,6 +293,10 @@ class OuWaveContentApp {
       const needEq = isSettingsRoute(location.pathname) && !this.eqHost?.isConnected;
       if (hrefChanged || needWave || needEq) {
         this.syncMounts();
+      } else {
+        // Keep lyrics buttons up to date when native SC track changes inside the bottom player
+        void this.probeTrackPageLyrics();
+        void this.probeBottomPlayerLyrics();
       }
     }, 400);
 
@@ -336,6 +342,7 @@ class OuWaveContentApp {
         },
       },
       this.eqSettings,
+      readSoundCloudVolume(),
     );
     return this.player;
   }
@@ -1029,6 +1036,46 @@ class OuWaveContentApp {
     if (this.pageLyricsKey !== key) return;
     this.pageLyrics = found;
     this.trackPageSync.syncTrackPageLyricsButton(Boolean(found));
+    if (!this.waveOwnsBottomBar) {
+      this.trackPageSync.syncBottomLyricsButton(Boolean(found || this.bottomNativeLyrics));
+    }
+  }
+
+  private async probeBottomPlayerLyrics(): Promise<void> {
+    if (this.waveOwnsBottomBar) {
+      this.trackPageSync.syncBottomLyricsButton(Boolean(this.waveLyrics));
+      return;
+    }
+
+    const meta = readBottomPlayerMeta();
+    if (!meta) {
+      this.bottomNativeLyricsKey = '';
+      this.bottomNativeLyrics = null;
+      this.trackPageSync.syncBottomLyricsButton(false);
+      return;
+    }
+
+    const key = `${meta.artist}|${meta.title}`;
+    if (key === this.bottomNativeLyricsKey) {
+      this.trackPageSync.syncBottomLyricsButton(Boolean(this.bottomNativeLyrics));
+      return;
+    }
+
+    this.bottomNativeLyricsKey = key;
+    this.bottomNativeLyrics = null;
+    this.trackPageSync.syncBottomLyricsButton(false);
+
+    const audioDur = this.findNativeAudio()?.duration;
+    const found = await fetchLrclibLyrics(
+      meta.title,
+      meta.artist,
+      Number.isFinite(audioDur) && (audioDur ?? 0) > 10 ? audioDur : undefined,
+    );
+    if (this.bottomNativeLyricsKey !== key) return;
+    this.bottomNativeLyrics = found;
+    if (!this.waveOwnsBottomBar) {
+      this.trackPageSync.syncBottomLyricsButton(Boolean(found));
+    }
   }
 
   private findNativeAudio(): HTMLAudioElement | null {
@@ -1069,18 +1116,22 @@ class OuWaveContentApp {
       return;
     }
 
-    const meta = readTrackPageMeta();
-    const title = meta?.title ?? '';
-    const artist = meta?.artist ?? '';
+    const pageMeta = readTrackPageMeta();
+    const bottomMeta = readBottomPlayerMeta();
+    const usePage = Boolean(pageMeta && this.pageLyrics);
+    const title = usePage ? pageMeta!.title : bottomMeta?.title || pageMeta?.title || '';
+    const artist = usePage ? pageMeta!.artist : bottomMeta?.artist || pageMeta?.artist || '';
+    const artworkUrl = bottomMeta?.artworkUrl || '';
+    const cachedLyrics = usePage ? this.pageLyrics : this.bottomNativeLyrics ?? this.pageLyrics;
     if (!title) return;
 
     this.karaokeTarget = {
       title,
       artist,
-      artworkUrl: '',
+      artworkUrl,
       accentColor: '#ff5500',
-      lyrics: this.pageLyrics,
-      loading: !this.pageLyrics,
+      lyrics: cachedLyrics,
+      loading: !cachedLyrics,
       source: 'native',
     };
     this.karaokeOpen = true;
@@ -1100,9 +1151,15 @@ class OuWaveContentApp {
       }
     }, 150);
 
-    if (!this.pageLyrics) {
-      const found = await fetchLrclibLyrics(title, artist);
-      this.pageLyrics = found;
+    if (!cachedLyrics) {
+      const audioDur = this.findNativeAudio()?.duration;
+      const found = await fetchLrclibLyrics(
+        title,
+        artist,
+        Number.isFinite(audioDur) && (audioDur ?? 0) > 10 ? audioDur : undefined,
+      );
+      if (usePage) this.pageLyrics = found;
+      else this.bottomNativeLyrics = found;
       if (this.karaokeTarget?.source === 'native') {
         this.karaokeTarget = { ...this.karaokeTarget, lyrics: found, loading: false };
         this.renderKaraoke();
@@ -1179,6 +1236,7 @@ class OuWaveContentApp {
 
     this.syncBottomBar();
     void this.probeTrackPageLyrics();
+    void this.probeBottomPlayerLyrics();
   }
 
   private syncBottomBar(): void {
@@ -1190,7 +1248,7 @@ class OuWaveContentApp {
         liked: this.currentLiked,
         currentTime: this.currentTime,
         duration: this.duration,
-        volume: this.player?.getVolume() ?? 0.85,
+        volume: this.player?.getVolume() ?? readSoundCloudVolume(),
         muted: this.player?.isMuted() ?? false,
       },
       owns,
@@ -1203,7 +1261,9 @@ class OuWaveContentApp {
       currentTime: this.currentTime,
       duration: this.duration,
     });
-    const showBottomLyrics = owns ? Boolean(this.waveLyrics) : Boolean(this.pageLyrics);
+    const showBottomLyrics = owns
+      ? Boolean(this.waveLyrics)
+      : Boolean(this.bottomNativeLyrics);
     this.trackPageSync.syncBottomLyricsButton(showBottomLyrics);
     if (owns && this.trackPageSync.isViewingTrack(this.currentTrack)) {
       this.trackPageSync.syncTrackPageLyricsButton(Boolean(this.waveLyrics));

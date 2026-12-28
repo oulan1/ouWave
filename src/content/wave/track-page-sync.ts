@@ -210,7 +210,7 @@ export class TrackPageSync {
     }
   }
 
-  /** Injects circular Lyrics/Karaoke button into the track page action bar when lyrics exist */
+  /** Injects circular Lyrics/Karaoke button into the track page action bar (supports classic AND new SC track hero!) */
   syncTrackPageLyricsButton(show: boolean): void {
     this.ensureStyle();
     if (!show) {
@@ -219,9 +219,21 @@ export class TrackPageSync {
       return;
     }
 
-    const actionsBar = document.querySelector<HTMLElement>(
+    // 1. Classic SoundCloud action group
+    let actionsBar = document.querySelector<HTMLElement>(
       '.listenEngagement__actions .sc-button-group, .listenEngagement .soundActions .sc-button-group, .listenEngagement .soundActions, .soundActions .sc-button-group',
     );
+
+    // 2. Fallback for SoundCloud's redesigned track hero (like screenshot: [Like][Comment][Share][Copy][Repost][+][...])
+    if (!actionsBar) {
+      const moreOrShare = document.querySelector<HTMLElement>(
+        '#content button.sc-button-more, #content button[aria-label="More"], #content button[aria-label="Ещё"], #content button[title="More"], #content button[title="Ещё"], #content button.sc-button-share, #content button[aria-label="Share"], #content button[aria-label="Поделиться"]',
+      );
+      if (moreOrShare?.parentElement) {
+        actionsBar = moreOrShare.parentElement;
+      }
+    }
+
     if (!actionsBar) return;
 
     if (!this.lyricsBtn) {
@@ -322,17 +334,67 @@ export class TrackPageSync {
 }
 
 export function readTrackPageMeta(): { title: string; artist: string } | null {
-  const titleEl =
+  // 1. Classic selectors
+  const classicTitle =
     document.querySelector('.fullListenHero .soundTitle__title span') ??
     document.querySelector('.fullListenHero .soundTitle__title') ??
     document.querySelector('#content h1.soundTitle__title');
-  const artistEl =
+  const classicArtist =
     document.querySelector('.fullListenHero .soundTitle__username') ??
     document.querySelector('.fullListenHero .soundTitle__usernameText');
-  const title = titleEl?.textContent?.trim() ?? '';
+
+  if (classicTitle?.textContent?.trim()) {
+    return {
+      title: classicTitle.textContent.trim(),
+      artist: classicArtist?.textContent?.trim() ?? '',
+    };
+  }
+
+  // 2. Redesigned SoundCloud track page (skip non-track routes like /discover, /feed, /settings, /you, /upload)
+  const parts = location.pathname.split('/').filter(Boolean);
+  const nonTrackRoots = new Set(['discover', 'feed', 'you', 'settings', 'upload', 'search', 'charts', 'messages', 'notifications', 'signin']);
+  if (parts.length !== 2 || nonTrackRoots.has(parts[0]) || parts[1] === 'sets') {
+    return null;
+  }
+
+  const h1 = document.querySelector<HTMLElement>('#content h1');
+  const title = h1?.textContent?.trim() ?? '';
   if (!title) return null;
+
+  const artistLink = document.querySelector<HTMLAnchorElement>(
+    `#content a[href="/${parts[0]}"], #content a[href="https://soundcloud.com/${parts[0]}"]`,
+  );
   return {
     title,
-    artist: artistEl?.textContent?.trim() ?? '',
+    artist: artistLink?.textContent?.trim() ?? parts[0],
+  };
+}
+
+export function readBottomPlayerMeta(): {
+  title: string;
+  artist: string;
+  artworkUrl: string;
+} | null {
+  const titleLink = document.querySelector<HTMLElement>(
+    '.playControls .playbackSoundBadge:not(.ouwave-badge) .playbackSoundBadge__titleLink',
+  );
+  const artistLink = document.querySelector<HTMLElement>(
+    '.playControls .playbackSoundBadge:not(.ouwave-badge) .playbackSoundBadge__lightLink',
+  );
+  const title =
+    titleLink?.getAttribute('title')?.trim() ||
+    titleLink?.querySelector('span:last-child')?.textContent?.trim() ||
+    titleLink?.textContent?.trim() ||
+    '';
+  if (!title) return null;
+
+  const artSpan = document.querySelector<HTMLElement>(
+    '.playControls .playbackSoundBadge:not(.ouwave-badge) .playbackSoundBadge__avatar .sc-artwork',
+  );
+  const bgMatch = artSpan?.style.backgroundImage.match(/url\(["']?([^"')]+)["']?\)/);
+  return {
+    title,
+    artist: artistLink?.getAttribute('title')?.trim() || artistLink?.textContent?.trim() || '',
+    artworkUrl: bgMatch ? bgMatch[1] : '',
   };
 }

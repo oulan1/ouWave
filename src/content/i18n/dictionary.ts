@@ -115,6 +115,21 @@ export const UI_DICTIONARY: Record<string, string> = {
   'See all': 'Все',
 
   // Comments
+  'Details': 'Подробнее',
+  DETAILS: 'ПОДРОБНЕЕ',
+  'First': 'Первые',
+  'Message': 'Сообщение',
+  'Plays': 'Прослушивания',
+  'PLAYS': 'ПРОСЛУШИВАНИЯ',
+  'LIKES': 'ЛАЙКИ',
+  'REPOSTS': 'РЕПОСТЫ',
+  'FANS': 'ФАНАТЫ',
+  'RELATED TRACKS': 'ПОХОЖИЕ ТРЕКИ',
+  'IN PLAYLISTS': 'В ПЛЕЙЛИСТАХ',
+  'FANS WHO PLAYED THIS TRACK IN THE FIRST 7 DAYS:':
+    'СЛУШАТЕЛИ, ВКЛЮЧИВШИЕ ТРЕК В ПЕРВЫЕ 7 ДНЕЙ:',
+  'Fans who played this track in the first 7 days:':
+    'Слушатели, включившие трек в первые 7 дней:',
   'Write a comment': 'Написать комментарий',
   'Write a comment...': 'Написать комментарий…',
   'Write a comment…': 'Написать комментарий…',

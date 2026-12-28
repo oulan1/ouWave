@@ -35,12 +35,13 @@ export class WaveAudioPlayer {
   private maxObservedTime = 0;
   private listenedSeconds = 0;
   private lastTickTime: number | null = null;
-  private volume = 0.85;
+  private volume = 0.7;
   private muted = false;
 
-  constructor(callbacks: WaveAudioCallbacks, initialEq: EqualizerSettings) {
+  constructor(callbacks: WaveAudioCallbacks, initialEq: EqualizerSettings, initialVolume = 0.7) {
     this.callbacks = callbacks;
     this.eqSettings = initialEq;
+    this.volume = Math.max(0, Math.min(1, initialVolume));
 
     this.audio = document.createElement('audio');
     this.audio.setAttribute('data-ouwave-player', 'true');

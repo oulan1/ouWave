@@ -30,27 +30,198 @@ function fmtTime(sec: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-function setTimeEl(el: Element | null, text: string): void {
-  if (!el) return;
-  const spans = el.querySelectorAll('span');
-  const target = spans.length > 0 ? spans[spans.length - 1] : el;
-  if (target.textContent !== text) target.textContent = text;
+export function readSoundCloudVolume(): number {
+  try {
+    // 1. Live SoundCloud volume slider aria attribute
+    const slider = document.querySelector<HTMLElement>(
+      '.playControls .volume__sliderWrapper[aria-valuenow], .playControls .volume[aria-valuenow]',
+    );
+    if (slider) {
+      const raw = Number.parseFloat(slider.getAttribute('aria-valuenow') ?? '');
+      if (Number.isFinite(raw) && raw >= 0) {
+        return Math.max(0, Math.min(1, raw > 1 ? raw / 100 : raw));
+      }
+    }
+
+    // 2. Native <audio> element volume
+    const nativeAudio = document.querySelector<HTMLAudioElement>(
+      'audio:not([data-ouwave-player="true"])',
+    );
+    if (nativeAudio && Number.isFinite(nativeAudio.volume)) {
+      return Math.max(0, Math.min(1, nativeAudio.volume));
+    }
+
+    // 3. SoundCloud localStorage player state
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key) continue;
+      if (key.includes('player') || key.includes('volume')) {
+        const val = localStorage.getItem(key);
+        if (!val) continue;
+        try {
+          const parsed = JSON.parse(val) as Record<string, unknown>;
+          const v = parsed.volume;
+          if (typeof v === 'number' && Number.isFinite(v)) {
+            return Math.max(0, Math.min(1, v > 1 ? v / 100 : v));
+          }
+        } catch {
+          const num = Number.parseFloat(val);
+          if (Number.isFinite(num) && num >= 0 && num <= 1) return num;
+        }
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return 0.7;
 }
 
 /**
  * Mirrors the active «Моя волна» track inside SoundCloud's bottom `.playControls` bar
- * and intercepts interactions in capture phase so both players stay tightly in sync.
+ * WITHOUT mutating SoundCloud's own React/Backbone badge DOM nodes (renders a clean
+ * sibling badge and hides the native badge via CSS while Wave owns the bar), so handing
+ * back control to native SC playback is 100% lossless with zero stale track/artwork bugs.
  */
 export class BottomPlayerSync {
   private active = false;
   private handlers: BottomPlayerHandlers;
   private state: BottomPlayerState | null = null;
   private attachedRoot: HTMLElement | null = null;
+  private waveBadgeEl: HTMLElement | null = null;
+  private waveTimelineEl: HTMLElement | null = null;
   private draggingTimeline = false;
   private draggingVolume = false;
+  private styleInjected = false;
 
   constructor(handlers: BottomPlayerHandlers) {
     this.handlers = handlers;
+  }
+
+  private ensureStyle(): void {
+    if (this.styleInjected || document.getElementById('ouwave-bottom-sync-style')) return;
+    this.styleInjected = true;
+    const style = document.createElement('style');
+    style.id = 'ouwave-bottom-sync-style';
+    style.textContent = `
+      .playControls[data-ouwave-wave-bar='true'] .playbackSoundBadge:not(.ouwave-badge),
+      .playControls[data-ouwave-wave-bar='true'] .playbackTimeline:not(.ouwave-timeline) {
+        display: none !important;
+      }
+      .ouwave-badge {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        flex: 1;
+        padding: 0 8px;
+      }
+      .ouwave-badge-art {
+        width: 30px;
+        height: 30px;
+        border-radius: 2px;
+        object-fit: cover;
+        flex-shrink: 0;
+        cursor: pointer;
+        border: 1px solid rgba(255,255,255,0.12);
+      }
+      .ouwave-badge-meta {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        flex: 1;
+        line-height: 1.25;
+      }
+      .ouwave-badge-artist {
+        font-size: 11px;
+        color: #999;
+        text-decoration: none;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        cursor: pointer;
+      }
+      .ouwave-badge-artist:hover { color: #ccc; }
+      .ouwave-badge-title {
+        font-size: 12px;
+        color: #fff;
+        font-weight: 500;
+        text-decoration: none;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        cursor: pointer;
+      }
+      .ouwave-badge-title:hover { color: #ff5500; }
+      body.theme-light .ouwave-badge-title { color: #121212; }
+      body.theme-light .ouwave-badge-artist { color: #666; }
+      .ouwave-badge-like {
+        background: transparent;
+        border: none;
+        color: #999;
+        cursor: pointer;
+        padding: 4px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .ouwave-badge-like:hover,
+      .ouwave-badge-like.liked {
+        color: #ff5500;
+      }
+      .ouwave-timeline {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex: 1;
+        min-width: 140px;
+        padding: 0 10px;
+        user-select: none;
+      }
+      .ouwave-tl-time {
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+        color: #999;
+        min-width: 34px;
+        text-align: center;
+      }
+      .ouwave-tl-time.passed { color: #ff5500; }
+      .ouwave-tl-bar-wrap {
+        position: relative;
+        flex: 1;
+        height: 16px;
+        display: flex;
+        align-items: center;
+        cursor: pointer;
+      }
+      .ouwave-tl-bg {
+        position: relative;
+        width: 100%;
+        height: 2px;
+        background: rgba(255,255,255,0.2);
+        border-radius: 99px;
+      }
+      body.theme-light .ouwave-tl-bg { background: rgba(0,0,0,0.18); }
+      .ouwave-tl-fill {
+        position: absolute;
+        inset: 0 auto 0 0;
+        background: #ff5500;
+        border-radius: 99px;
+      }
+      .ouwave-tl-handle {
+        position: absolute;
+        top: 50%;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #ff5500;
+        transform: translate(-50%, -50%);
+        opacity: 0;
+        transition: opacity 0.12s ease;
+      }
+      .ouwave-tl-bar-wrap:hover .ouwave-tl-handle { opacity: 1; }
+    `;
+    (document.head || document.documentElement).appendChild(style);
   }
 
   private bindIfNeeded(): HTMLElement | null {
@@ -68,18 +239,128 @@ export class BottomPlayerSync {
   }
 
   private unbind(): void {
+    this.release();
     if (!this.attachedRoot) return;
     this.attachedRoot.removeEventListener('click', this.onClickCapture, true);
     this.attachedRoot.removeEventListener('pointerdown', this.onPointerDownCapture, true);
     window.removeEventListener('pointermove', this.onPointerMove, true);
     window.removeEventListener('pointerup', this.onPointerUp, true);
-    this.attachedRoot.removeAttribute('data-ouwave-synced');
     this.attachedRoot = null;
     this.draggingTimeline = false;
     this.draggingVolume = false;
   }
 
+  private ensureWaveBadge(root: HTMLElement): HTMLElement | null {
+    const slot = root.querySelector<HTMLElement>('.playControls__soundBadge');
+    if (!slot) return null;
+    if (!this.waveBadgeEl) {
+      const el = document.createElement('div');
+      el.className = 'playbackSoundBadge ouwave-badge';
+      el.setAttribute('data-ouwave-ugc', 'true');
+      el.innerHTML = `
+        <img class="ouwave-badge-art" alt="" />
+        <div class="ouwave-badge-meta">
+          <a class="ouwave-badge-artist"></a>
+          <a class="ouwave-badge-title"></a>
+        </div>
+        <button type="button" class="ouwave-badge-like" aria-label="Лайк" title="Лайк">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
+          </svg>
+        </button>
+      `;
+
+      el.querySelector('.ouwave-badge-art')?.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (this.state?.track?.permalink_url) {
+          this.navigateSpa(this.state.track.permalink_url);
+          this.handlers.onInteraction('Открыт трек из нижнего плеера');
+        }
+      });
+      el.querySelector('.ouwave-badge-title')?.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (this.state?.track?.permalink_url) {
+          this.navigateSpa(this.state.track.permalink_url);
+          this.handlers.onInteraction('Открыт трек из нижнего плеера');
+        }
+      });
+      el.querySelector('.ouwave-badge-artist')?.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (this.state?.track?.user?.permalink_url) {
+          this.navigateSpa(this.state.track.user.permalink_url);
+          this.handlers.onInteraction('Открыт артист из нижнего плеера');
+        }
+      });
+      el.querySelector('.ouwave-badge-like')?.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.handlers.onToggleLike();
+        this.handlers.onInteraction('Лайк из нижнего плеера');
+      });
+
+      this.waveBadgeEl = el;
+    }
+    if (this.waveBadgeEl.parentElement !== slot) {
+      slot.appendChild(this.waveBadgeEl);
+    }
+    return this.waveBadgeEl;
+  }
+
+  private ensureWaveTimeline(root: HTMLElement): HTMLElement | null {
+    const slot = root.querySelector<HTMLElement>('.playControls__timeline');
+    if (!slot) return null;
+    if (!this.waveTimelineEl) {
+      const el = document.createElement('div');
+      el.className = 'playbackTimeline ouwave-timeline';
+      el.innerHTML = `
+        <span class="ouwave-tl-time passed">0:00</span>
+        <div class="ouwave-tl-bar-wrap" role="slider" aria-label="Перемотка">
+          <div class="ouwave-tl-bg">
+            <div class="ouwave-tl-fill" style="width:0%"></div>
+            <div class="ouwave-tl-handle" style="left:0%"></div>
+          </div>
+        </div>
+        <span class="ouwave-tl-time total">0:00</span>
+      `;
+      this.waveTimelineEl = el;
+    }
+    if (this.waveTimelineEl.parentElement !== slot) {
+      slot.appendChild(this.waveTimelineEl);
+    }
+    return this.waveTimelineEl;
+  }
+
+  private syncVolumeVisual(root: HTMLElement, volume: number, muted: boolean): void {
+    const ratio = muted ? 0 : Math.max(0, Math.min(1, volume));
+    const volWrap = root.querySelector<HTMLElement>('.volume');
+    if (volWrap) {
+      volWrap.classList.toggle('muted', muted || ratio === 0);
+      volWrap.setAttribute('aria-valuenow', String(Math.round(ratio * 100) / 100));
+    }
+
+    const wrapper = root.querySelector<HTMLElement>('.volume__sliderWrapper');
+    const prog = root.querySelector<HTMLElement>('.volume__sliderProgress');
+    const handle = root.querySelector<HTMLElement>('.volume__sliderHandle');
+    if (!wrapper) return;
+
+    const bg = root.querySelector<HTMLElement>('.volume__sliderBackground');
+    const refH = bg?.clientHeight || wrapper.clientHeight;
+    if (refH > 0) {
+      // Use exact pixel height matching SoundCloud's native vertical slider (never fights px vs %)
+      const px = Math.round(refH * ratio);
+      if (prog) prog.style.height = `${px}px`;
+      if (handle) {
+        const handleTop = Math.max(0, Math.min(refH - (handle.offsetHeight || 8), refH - px - (handle.offsetHeight || 8) / 2));
+        handle.style.top = `${Math.round(handleTop)}px`;
+      }
+    }
+  }
+
   sync(state: BottomPlayerState, active: boolean): void {
+    this.ensureStyle();
     this.state = state;
     this.active = active && Boolean(state.track);
 
@@ -87,16 +368,16 @@ export class BottomPlayerSync {
     if (!root) return;
 
     if (!this.active || !state.track) {
-      root.removeAttribute('data-ouwave-synced');
+      this.release();
       return;
     }
 
-    root.setAttribute('data-ouwave-synced', 'true');
+    root.setAttribute('data-ouwave-wave-bar', 'true');
     if (!root.classList.contains('m-visible')) {
       root.classList.add('m-visible');
     }
 
-    // Play/Pause button state
+    // Play/Pause button visual
     const playBtn = root.querySelector<HTMLElement>('.playControl');
     if (playBtn) {
       playBtn.classList.toggle('playing', state.playing);
@@ -104,110 +385,67 @@ export class BottomPlayerSync {
       playBtn.setAttribute('title', state.playing ? 'Пауза (Моя волна)' : 'Воспроизвести (Моя волна)');
     }
 
-    // Timeline progress
-    const duration = state.duration > 0 ? state.duration : state.track.duration / 1000;
-    const pct = duration > 0 ? Math.max(0, Math.min(100, (state.currentTime / duration) * 100)) : 0;
+    // Wave sibling badge (leaves SoundCloud's native React badge 100% untouched!)
+    const badge = this.ensureWaveBadge(root);
+    if (badge) {
+      const art = upgradeArtworkUrl(
+        state.track.artwork_url || state.track.user?.avatar_url,
+        't120x120',
+      );
+      const img = badge.querySelector<HTMLImageElement>('.ouwave-badge-art');
+      if (img && img.src !== art) img.src = art;
 
-    setTimeEl(root.querySelector('.playbackTimeline__timePassed'), fmtTime(state.currentTime));
-    setTimeEl(root.querySelector('.playbackTimeline__duration'), fmtTime(duration));
-
-    const bar = root.querySelector<HTMLElement>('.playbackTimeline__progressBar');
-    if (bar) {
-      bar.style.width = `${pct}%`;
-    }
-    const handle = root.querySelector<HTMLElement>('.playbackTimeline__progressHandle');
-    if (handle) {
-      handle.style.left = `${pct}%`;
-    }
-
-    // Artwork: update EVERY nested layer (img, .sc-artwork, .image__full, spans) so old cover never peeks through
-    const art = upgradeArtworkUrl(
-      state.track.artwork_url || state.track.user?.avatar_url,
-      't200x200',
-    );
-    const avatarAnchor = root.querySelector<HTMLAnchorElement>('.playbackSoundBadge__avatar');
-    if (avatarAnchor) {
-      if (avatarAnchor.getAttribute('href') !== state.track.permalink_url) {
-        avatarAnchor.setAttribute('href', state.track.permalink_url);
+      const artistEl = badge.querySelector<HTMLAnchorElement>('.ouwave-badge-artist');
+      if (artistEl) {
+        const artistName = state.track.user?.username ?? '';
+        if (artistEl.textContent !== artistName) artistEl.textContent = artistName;
+        artistEl.href = state.track.user?.permalink_url || '#';
+        artistEl.title = artistName;
       }
-      if (art) {
-        const imgs = avatarAnchor.querySelectorAll<HTMLImageElement>('img');
-        imgs.forEach((img) => {
-          img.removeAttribute('srcset');
-          if (img.src !== art) img.src = art;
-          img.style.opacity = '1';
-        });
 
-        const artLayers = avatarAnchor.querySelectorAll<HTMLElement>(
-          '.sc-artwork, .image__full, [style*="background-image"], span',
-        );
-        const targetBg = `url("${art}")`;
-        artLayers.forEach((el) => {
-          // Only paint visual box layers (skip screen-reader text spans)
-          if (el.classList.contains('sc-visuallyhidden')) return;
-          if (el.style.backgroundImage !== targetBg) {
-            el.setAttribute('data-ouwave-art', '1');
-            el.style.setProperty('background-image', targetBg, 'important');
-            el.style.setProperty('background-size', 'cover', 'important');
-            el.style.setProperty('background-position', 'center', 'important');
-            el.style.setProperty('opacity', '1', 'important');
-          }
-        });
+      const titleEl = badge.querySelector<HTMLAnchorElement>('.ouwave-badge-title');
+      if (titleEl) {
+        if (titleEl.textContent !== state.track.title) titleEl.textContent = state.track.title;
+        titleEl.href = state.track.permalink_url;
+        titleEl.title = state.track.title;
       }
+
+      const likeBtn = badge.querySelector<HTMLElement>('.ouwave-badge-like');
+      if (likeBtn) likeBtn.classList.toggle('liked', state.liked);
     }
 
-    // Title & Artist links (marked as UGC so localizer leaves them alone!)
-    const titleLink = root.querySelector<HTMLAnchorElement>('.playbackSoundBadge__titleLink');
-    if (titleLink) {
-      titleLink.setAttribute('data-ouwave-ugc', 'true');
-      const spans = titleLink.querySelectorAll('span');
-      const labelEl = spans.length > 0 ? spans[spans.length - 1] : titleLink;
-      if (labelEl.textContent !== state.track.title) labelEl.textContent = state.track.title;
-      if (titleLink.getAttribute('href') !== state.track.permalink_url) {
-        titleLink.setAttribute('href', state.track.permalink_url);
-      }
-      titleLink.setAttribute('title', state.track.title);
+    // Wave sibling timeline (leaves SoundCloud's native React timeline 100% untouched!)
+    const tl = this.ensureWaveTimeline(root);
+    if (tl) {
+      const duration = state.duration > 0 ? state.duration : state.track.duration / 1000;
+      const pct = duration > 0 ? Math.max(0, Math.min(100, (state.currentTime / duration) * 100)) : 0;
+      const passed = tl.querySelector('.ouwave-tl-time.passed');
+      const total = tl.querySelector('.ouwave-tl-time.total');
+      const fill = tl.querySelector<HTMLElement>('.ouwave-tl-fill');
+      const handle = tl.querySelector<HTMLElement>('.ouwave-tl-handle');
+      if (passed) passed.textContent = fmtTime(state.currentTime);
+      if (total) total.textContent = fmtTime(duration);
+      if (fill) fill.style.width = `${pct}%`;
+      if (handle) handle.style.left = `${pct}%`;
     }
 
-    const artistLink = root.querySelector<HTMLAnchorElement>('.playbackSoundBadge__lightLink');
-    if (artistLink) {
-      artistLink.setAttribute('data-ouwave-ugc', 'true');
-      const artistName = state.track.user?.username ?? '';
-      if (artistLink.textContent !== artistName) artistLink.textContent = artistName;
-      if (state.track.user?.permalink_url) {
-        artistLink.setAttribute('href', state.track.user.permalink_url);
-      }
-      artistLink.setAttribute('title', artistName);
-    }
-
-    // Like state
-    const likeBtn = root.querySelector<HTMLElement>('.playbackSoundBadge__like');
-    if (likeBtn) {
-      likeBtn.classList.toggle('sc-button-selected', state.liked);
-      likeBtn.setAttribute('aria-pressed', state.liked ? 'true' : 'false');
-    }
-
-    // Volume visual
-    const volPct = state.muted ? 0 : Math.round(state.volume * 100);
-    const volProg = root.querySelector<HTMLElement>('.volume__sliderProgress');
-    if (volProg) volProg.style.height = `${volPct}%`;
-    const volHandle = root.querySelector<HTMLElement>('.volume__sliderHandle');
-    if (volHandle) volHandle.style.top = `${100 - volPct}%`;
-    const volWrap = root.querySelector<HTMLElement>('.volume');
-    if (volWrap) volWrap.classList.toggle('muted', state.muted || state.volume === 0);
+    this.syncVolumeVisual(root, state.volume, state.muted);
   }
 
   release(): void {
     this.active = false;
-    if (!this.attachedRoot) return;
-    this.attachedRoot.removeAttribute('data-ouwave-synced');
-    this.attachedRoot.querySelectorAll<HTMLElement>('[data-ouwave-art="1"]').forEach((el) => {
-      el.removeAttribute('data-ouwave-art');
-      el.style.removeProperty('background-image');
-      el.style.removeProperty('background-size');
-      el.style.removeProperty('background-position');
-      el.style.removeProperty('opacity');
-    });
+    this.draggingTimeline = false;
+    this.draggingVolume = false;
+    if (this.waveBadgeEl?.isConnected) this.waveBadgeEl.remove();
+    if (this.waveTimelineEl?.isConnected) this.waveTimelineEl.remove();
+    if (this.attachedRoot) {
+      this.attachedRoot.removeAttribute('data-ouwave-wave-bar');
+      // Clear any inline volume overrides so SC's native slider regains control immediately
+      const prog = this.attachedRoot.querySelector<HTMLElement>('.volume__sliderProgress');
+      const handle = this.attachedRoot.querySelector<HTMLElement>('.volume__sliderHandle');
+      if (prog) prog.style.removeProperty('height');
+      if (handle) handle.style.removeProperty('top');
+    }
   }
 
   destroy(): void {
@@ -238,7 +476,8 @@ export class BottomPlayerSync {
   }
 
   private volumeFromEvent(ev: PointerEvent | MouseEvent, wrapper: HTMLElement): void {
-    const rect = wrapper.getBoundingClientRect();
+    const bg = wrapper.querySelector<HTMLElement>('.volume__sliderBackground') ?? wrapper;
+    const rect = bg.getBoundingClientRect();
     if (rect.height <= 0) return;
     const ratio = Math.max(0, Math.min(1, (rect.bottom - ev.clientY) / rect.height));
     this.handlers.onVolume(ratio);
@@ -273,14 +512,6 @@ export class BottomPlayerSync {
       return;
     }
 
-    if (target.closest('.playbackSoundBadge__like')) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      this.handlers.onToggleLike();
-      this.handlers.onInteraction('Лайк из нижнего плеера');
-      return;
-    }
-
     if (target.closest('.volume__button')) {
       ev.preventDefault();
       ev.stopPropagation();
@@ -289,34 +520,7 @@ export class BottomPlayerSync {
       return;
     }
 
-    // Title & Artist clicks: override SC's React/Backbone SPA handler so it opens OUR track/artist!
-    if (
-      target.closest('.playbackSoundBadge__avatar') ||
-      target.closest('.playbackSoundBadge__titleLink') ||
-      target.closest('.playbackSoundBadge__title')
-    ) {
-      const url = this.state?.track?.permalink_url;
-      if (url) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        this.navigateSpa(url);
-        this.handlers.onInteraction('Открыт трек из нижнего плеера');
-        return;
-      }
-    }
-
-    if (target.closest('.playbackSoundBadge__lightLink')) {
-      const url = this.state?.track?.user?.permalink_url;
-      if (url) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        this.navigateSpa(url);
-        this.handlers.onInteraction('Открыт артист из нижнего плеера');
-        return;
-      }
-    }
-
-    const timeline = target.closest<HTMLElement>('.playbackTimeline__progressWrapper');
+    const timeline = target.closest<HTMLElement>('.ouwave-tl-bar-wrap');
     if (timeline) {
       ev.preventDefault();
       ev.stopPropagation();
@@ -330,34 +534,7 @@ export class BottomPlayerSync {
     const target = ev.target as HTMLElement | null;
     if (!target) return;
 
-    // Title & Artist clicks: override SC's React/Backbone SPA handler so it opens OUR track/artist!
-    if (
-      target.closest('.playbackSoundBadge__avatar') ||
-      target.closest('.playbackSoundBadge__titleLink') ||
-      target.closest('.playbackSoundBadge__title')
-    ) {
-      const url = this.state?.track?.permalink_url;
-      if (url) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        this.navigateSpa(url);
-        this.handlers.onInteraction('Открыт трек из нижнего плеера');
-        return;
-      }
-    }
-
-    if (target.closest('.playbackSoundBadge__lightLink')) {
-      const url = this.state?.track?.user?.permalink_url;
-      if (url) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        this.navigateSpa(url);
-        this.handlers.onInteraction('Открыт артист из нижнего плеера');
-        return;
-      }
-    }
-
-    const timeline = target.closest<HTMLElement>('.playbackTimeline__progressWrapper');
+    const timeline = target.closest<HTMLElement>('.ouwave-tl-bar-wrap');
     if (timeline) {
       ev.preventDefault();
       ev.stopPropagation();
@@ -380,7 +557,7 @@ export class BottomPlayerSync {
   private onPointerMove = (ev: PointerEvent): void => {
     if (!this.active || !this.attachedRoot) return;
     if (this.draggingTimeline) {
-      const timeline = this.attachedRoot.querySelector<HTMLElement>('.playbackTimeline__progressWrapper');
+      const timeline = this.waveTimelineEl?.querySelector<HTMLElement>('.ouwave-tl-bar-wrap');
       if (timeline) this.seekFromEvent(ev, timeline);
     } else if (this.draggingVolume) {
       const volSlider = this.attachedRoot.querySelector<HTMLElement>('.volume__sliderWrapper');
