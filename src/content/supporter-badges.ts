@@ -404,6 +404,77 @@ export class SupporterBadges {
         h.appendChild(this.createBadge(doc, true, isDev));
       }
     }
+
+    this.patchVerificationSection(doc);
+  }
+
+  private patchVerificationSection(doc: Document): void {
+    const TG_URL = 'https://t.me/oulan1';
+    const labelRe = /^(Значок верификации|Verification badge)$/i;
+    const btnRe = /^(Запросить верификацию|Request verification)$/i;
+
+    // 1. Replace SoundCloud's blue checkmark next to "Значок верификации" with our purple ouWave badge
+    const candidates = doc.querySelectorAll<HTMLElement>('h1, h2, h3, h4, label, span, div, p');
+    for (const el of candidates) {
+      if (el.closest('#ouwave-wave-host, #ouwave-eq-host, #ouwave-karaoke-host')) continue;
+      if (el.dataset.owVerifyPatched === '1') continue;
+      const txt = el.textContent?.trim() ?? '';
+      if (!txt || txt.length > 36 || !labelRe.test(txt)) continue;
+      // Prefer the innermost element holding that text
+      if (
+        el.children.length > 0 &&
+        Array.from(el.children).some((c) => labelRe.test(c.textContent?.trim() ?? ''))
+      ) {
+        continue;
+      }
+
+      el.dataset.owVerifyPatched = '1';
+      const container = el.parentElement ?? el;
+      const blueIcon = container.querySelector<HTMLElement>(
+        'svg:not(.ouwave-supporter-badge svg), img:not(.ouwave-supporter-badge img), i, [class*="verified" i], [class*="badge" i]',
+      );
+
+      if (blueIcon && !blueIcon.closest('.ouwave-supporter-badge') && !blueIcon.dataset.owReplacedBadge) {
+        blueIcon.dataset.owReplacedBadge = '1';
+        blueIcon.style.setProperty('display', 'none', 'important');
+        if (!blueIcon.nextElementSibling?.classList.contains('ouwave-supporter-badge')) {
+          blueIcon.after(this.createBadge(doc, true, false));
+        }
+      } else if (
+        !el.querySelector('.ouwave-supporter-badge') &&
+        !el.nextElementSibling?.classList.contains('ouwave-supporter-badge')
+      ) {
+        el.after(this.createBadge(doc, true, false));
+      }
+    }
+
+    // 2. Redirect "Запросить верификацию" button/link to Telegram @oulan1
+    const buttons = doc.querySelectorAll<HTMLElement>('button, a, [role="button"]');
+    for (const btn of buttons) {
+      if (btn.closest('#ouwave-wave-host, #ouwave-eq-host, #ouwave-karaoke-host')) continue;
+      if (btn.dataset.owTgBound === '1') continue;
+      const txt = btn.textContent?.trim() ?? '';
+      if (!txt || txt.length > 36 || !btnRe.test(txt)) continue;
+
+      btn.dataset.owTgBound = '1';
+      btn.setAttribute('title', 'Открыть Telegram @oulan1');
+      if (btn.tagName === 'A') {
+        const a = btn as HTMLAnchorElement;
+        a.href = TG_URL;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+      }
+      btn.addEventListener(
+        'click',
+        (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          ev.stopImmediatePropagation();
+          window.open(TG_URL, '_blank', 'noopener,noreferrer');
+        },
+        true,
+      );
+    }
   }
 
   stop(): void {
