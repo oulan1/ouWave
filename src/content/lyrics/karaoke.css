@@ -64,11 +64,27 @@
 }
 
 .kr-panel[data-lg='1'] {
-  background: var(--ow-lg-bg, rgba(20, 20, 26, 0.56));
-  backdrop-filter: var(--ow-lg-backdrop, blur(14px) saturate(1.3));
-  -webkit-backdrop-filter: var(--ow-lg-backdrop, blur(14px) saturate(1.3));
-  border-color: var(--ow-lg-border, rgba(255, 255, 255, 0.2));
-  box-shadow: var(--ow-lg-shadow, inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 24px 80px rgba(0, 0, 0, 0.5));
+  background: var(--ow-lg-card-bg, rgba(20, 20, 26, 0.32));
+  backdrop-filter: var(--ow-lg-backdrop, blur(16px) saturate(1.4));
+  -webkit-backdrop-filter: var(--ow-lg-backdrop, blur(16px) saturate(1.4));
+  border-color: var(--ow-lg-border, rgba(255, 255, 255, 0.28));
+  box-shadow: var(--ow-lg-shadow, inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 24px 80px rgba(0, 0, 0, 0.52));
+}
+
+.kr-panel[data-lg='1'] .kr-btn {
+  background: var(--ow-lg-btn-bg, linear-gradient(180deg, rgba(255,255,255,0.22), rgba(255,255,255,0.08)));
+  border: 1px solid var(--ow-lg-border, rgba(255, 255, 255, 0.26));
+  box-shadow: var(--ow-lg-btn-shadow, inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 4px 12px rgba(0, 0, 0, 0.26));
+  border-radius: 9999px;
+  backdrop-filter: var(--ow-lg-btn-backdrop, blur(10px) saturate(1.3));
+  -webkit-backdrop-filter: var(--ow-lg-btn-backdrop, blur(10px) saturate(1.3));
+  transition: transform 0.14s ease, box-shadow 0.16s ease, filter 0.14s ease;
+}
+
+.kr-panel[data-lg='1'] .kr-btn:hover {
+  box-shadow: var(--ow-lg-btn-shadow-hover);
+  filter: brightness(1.12);
+  transform: translateY(-1px);
 }
 
 .kr-glow {

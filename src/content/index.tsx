@@ -270,7 +270,7 @@ class OuWaveContentApp {
           clearArtworkMemoryCache();
           this.sessionHistoryList = [];
           this.historyCursor = -1;
-          this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled);
+          this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassIntensity > 0);
         })();
       },
       onLoadMix: (id, force) => loadOrBuildSmartMix(id, this.session, force),
@@ -431,7 +431,7 @@ class OuWaveContentApp {
       this.renderWave();
       this.renderEq();
       this.renderKaraoke();
-      this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled);
+      this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassIntensity > 0);
     });
 
     // Listen to MAIN world messages
@@ -464,7 +464,7 @@ class OuWaveContentApp {
         this.liquidGlass.setState(this.liquidGlassIntensity, this.theme, this.oledEnabled);
         this.renderWave();
         this.renderEq();
-        this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled);
+        this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassIntensity > 0);
       }
       if (changes[STORAGE_KEYS.crossfadeSeconds]) {
         this.crossfadeSeconds = Number(changes[STORAGE_KEYS.crossfadeSeconds].newValue) || 0;
@@ -477,6 +477,7 @@ class OuWaveContentApp {
         this.renderWave();
         this.renderEq();
         this.renderKaraoke();
+        this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassIntensity > 0);
       }
       if (changes[STORAGE_KEYS.defaultPlaylistId] || changes[STORAGE_KEYS.defaultPlaylistTitle]) {
         if (changes[STORAGE_KEYS.defaultPlaylistId]) {
@@ -1212,7 +1213,7 @@ class OuWaveContentApp {
           notifyArtworkEvicted(evictedIds);
         }
         this.sessionHistoryList = [histItem, ...this.sessionHistoryList].slice(0, 200);
-        this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled);
+        this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassIntensity > 0);
       }
     }
 
@@ -2043,7 +2044,7 @@ class OuWaveContentApp {
       this.unmountEq();
     }
 
-    this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled);
+    this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassIntensity > 0);
     this.syncBottomBar();
     void this.probeTrackPageLyrics();
     void this.probeBottomPlayerLyrics();
@@ -2210,7 +2211,7 @@ class OuWaveContentApp {
           this.liquidGlass.setState(this.liquidGlassIntensity, this.theme, this.oledEnabled);
           this.renderWave();
           this.renderEq();
-          this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled);
+          this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassIntensity > 0);
           void setOledEnabled(enabled);
         }}
         onToggleSnow={(enabled) => {
@@ -2231,6 +2232,7 @@ class OuWaveContentApp {
           this.renderWave();
           this.renderEq();
           this.renderKaraoke();
+          this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, intensity > 0);
           void setLiquidGlassIntensity(intensity);
         }}
       />,

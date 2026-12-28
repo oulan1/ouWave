@@ -101,8 +101,8 @@ function buildDisplacementMapDataUrl(refract: number): string {
       const depth = Math.min(1, inside / zR);
       const entry = 1 + 1 + thickNorm * 0.5;
 
-      const dx = (gx * refrPow * entry * refract * 30 + (-px / half) * refract * 4 * depth) * 2.2;
-      const dy = (gy * refrPow * entry * refract * 30 + (-py / half) * refract * 4 * depth) * 2.2;
+      const dx = (gx * refrPow * entry * refract * 30 + (-px / half) * refract * 4 * depth) * 3.0;
+      const dy = (gy * refrPow * entry * refract * 30 + (-py / half) * refract * 4 * depth) * 3.0;
 
       data[idx] = Math.max(0, Math.min(255, Math.round(128 + dx)));
       data[idx + 1] = Math.max(0, Math.min(255, Math.round(128 + dy)));
@@ -116,8 +116,8 @@ function buildDisplacementMapDataUrl(refract: number): string {
 }
 
 function buildSvgMarkup(dispUrl: string, params: LiquidGlassParams): string {
-  const sG = Math.max(1, params.displacementScale);
-  const caOffset = params.chroma * 12;
+  const sG = Math.max(2, params.displacementScale * 1.45);
+  const caOffset = params.chroma * 16;
   const sR = sG * (1 + caOffset);
   const sB = sG * Math.max(0.2, 1 - caOffset);
 
@@ -141,51 +141,202 @@ function buildSvgMarkup(dispUrl: string, params: LiquidGlassParams): string {
 function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: boolean): string {
   const isLight = theme === 'light';
   const k = params.intensity / 100;
-  const bgAlpha = isLight ? Math.max(0.46, 0.72 - k * 0.26) : oled ? Math.max(0.32, 0.62 - k * 0.28) : Math.max(0.36, 0.66 - k * 0.28);
-  const bgRgb = isLight ? '255, 255, 255' : oled ? '0, 0, 0' : '18, 18, 22';
-  const rimAlpha = (isLight ? 0.55 : 0.22) * (0.35 + k * 0.65);
-  const topSpecAlpha = (isLight ? 0.92 : 0.34) * (0.35 + k * 0.65);
-  const fresAlpha = (isLight ? 0.4 : 0.16) * params.fresnel;
-  const shadow = `0 10px 32px rgba(0, 0, 0, ${(params.shadowAlpha * 1.15).toFixed(3)})`;
-  const insetRim = `inset 0 1px 0 rgba(255, 255, 255, ${topSpecAlpha.toFixed(3)}), inset 0 -1px 0 rgba(255, 255, 255, ${(rimAlpha * 0.35).toFixed(3)}), inset 0 0 14px rgba(215, 232, 255, ${fresAlpha.toFixed(3)})`;
+
+  // noticeably more translucent glass surfaces so artwork & feed shine right through
+  const bgAlpha = isLight
+    ? Math.max(0.26, 0.56 - k * 0.28)
+    : oled
+      ? Math.max(0.16, 0.42 - k * 0.24)
+      : Math.max(0.18, 0.46 - k * 0.26);
+  const cardAlpha = isLight
+    ? Math.max(0.22, 0.48 - k * 0.24)
+    : oled
+      ? Math.max(0.14, 0.34 - k * 0.18)
+      : Math.max(0.16, 0.38 - k * 0.2);
+  const bgRgb = isLight ? '255, 255, 255' : oled ? '0, 0, 0' : '20, 20, 26';
+
+  const rimAlpha = (isLight ? 0.72 : 0.34) * (0.4 + k * 0.6);
+  const topSpecAlpha = (isLight ? 0.96 : 0.48) * (0.4 + k * 0.6);
+  const bottomShadeAlpha = isLight ? 0.1 : 0.32;
+  const fresAlpha = (isLight ? 0.46 : 0.22) * params.fresnel;
+  const btnAlpha = isLight ? Math.max(0.28, 0.52 - k * 0.2) : Math.max(0.16, 0.34 - k * 0.14);
+
+  const shadow = `0 12px 36px rgba(0, 0, 0, ${(0.18 + params.shadowAlpha * 1.15).toFixed(3)})`;
+  const insetRim =
+    `inset 0 1px 0 rgba(255, 255, 255, ${topSpecAlpha.toFixed(3)}), ` +
+    `inset 0 -1px 0 rgba(255, 255, 255, ${(rimAlpha * 0.38).toFixed(3)}), ` +
+    `inset 0 0 18px rgba(210, 232, 255, ${fresAlpha.toFixed(3)})`;
+  const btnGlassBg = isLight
+    ? `linear-gradient(180deg, rgba(255, 255, 255, ${(btnAlpha + 0.26).toFixed(3)}) 0%, rgba(245, 247, 255, ${btnAlpha.toFixed(3)}) 55%, rgba(255, 255, 255, ${(btnAlpha + 0.14).toFixed(3)}) 100%)`
+    : `linear-gradient(180deg, rgba(255, 255, 255, ${(0.16 + k * 0.1).toFixed(3)}) 0%, rgba(${bgRgb}, ${btnAlpha.toFixed(3)}) 52%, rgba(255, 255, 255, ${(0.07 + k * 0.06).toFixed(3)}) 100%)`;
+  const btnShadow =
+    `inset 0 1.2px 0 rgba(255, 255, 255, ${(topSpecAlpha * 0.95).toFixed(3)}), ` +
+    `inset 0 -2px 5px rgba(0, 0, 0, ${bottomShadeAlpha.toFixed(3)}), ` +
+    `inset 0 0 10px rgba(215, 235, 255, ${(fresAlpha * 0.85).toFixed(3)}), ` +
+    `0 4px 12px rgba(0, 0, 0, ${(0.18 + k * 0.16).toFixed(3)})`;
+  const btnShadowHover =
+    `inset 0 1.5px 0 rgba(255, 255, 255, ${Math.min(1, topSpecAlpha * 1.15).toFixed(3)}), ` +
+    `inset 0 -2px 6px rgba(0, 0, 0, ${bottomShadeAlpha.toFixed(3)}), ` +
+    `inset 0 0 14px rgba(225, 240, 255, ${Math.min(0.6, fresAlpha * 1.2).toFixed(3)}), ` +
+    `0 6px 18px rgba(0, 0, 0, ${(0.24 + k * 0.18).toFixed(3)})`;
+  const btnOrangeBg =
+    `linear-gradient(180deg, rgba(255, 130, 56, 0.92) 0%, rgba(255, 85, 0, 0.82) 56%, rgba(215, 62, 0, 0.9) 100%)`;
+
   const backdrop = `url(#${FILTER_ID}) blur(${params.blurPx.toFixed(1)}px) saturate(${params.saturate.toFixed(2)}) brightness(${params.brightness.toFixed(2)})`;
-  const backdropSimple = `blur(${params.blurPx.toFixed(1)}px) saturate(${params.saturate.toFixed(2)}) brightness(${params.brightness.toFixed(2)})`;
+  const backdropSimple = `blur(${(params.blurPx * 0.95).toFixed(1)}px) saturate(${params.saturate.toFixed(2)}) brightness(${params.brightness.toFixed(2)})`;
+  const backdropBtn = `blur(${Math.max(4, params.blurPx * 0.72).toFixed(1)}px) saturate(${(params.saturate + 0.15).toFixed(2)}) brightness(${(params.brightness + 0.04).toFixed(2)})`;
 
   return `
     :root {
       --ow-lg-bg: rgba(${bgRgb}, ${bgAlpha.toFixed(3)});
-      --ow-lg-border: rgba(255, 255, 255, ${(rimAlpha * (isLight ? 0.9 : 0.72)).toFixed(3)});
+      --ow-lg-card-bg: rgba(${bgRgb}, ${cardAlpha.toFixed(3)});
+      --ow-lg-border: rgba(255, 255, 255, ${(rimAlpha * (isLight ? 0.95 : 0.78)).toFixed(3)});
       --ow-lg-shadow: ${insetRim}, ${shadow};
       --ow-lg-backdrop: ${backdrop};
       --ow-lg-backdrop-simple: ${backdropSimple};
+      --ow-lg-btn-bg: ${btnGlassBg};
+      --ow-lg-btn-bg-orange: ${btnOrangeBg};
+      --ow-lg-btn-shadow: ${btnShadow};
+      --ow-lg-btn-shadow-hover: ${btnShadowHover};
+      --ow-lg-btn-backdrop: ${backdropBtn};
+      --ow-lg-top-spec: rgba(255, 255, 255, ${topSpecAlpha.toFixed(3)});
     }
 
-    header.header,
-    .header,
-    .header__inner,
-    .playControls,
-    .playControls__bg,
-    .playControls__inner {
-      background: rgba(${bgRgb}, ${bgAlpha.toFixed(3)}) !important;
+    /* Main navigation bar & bottom player bar */
+    body header.header,
+    body .header,
+    body .header__inner,
+    body .playControls,
+    body .playControls__bg,
+    body .playControls__inner {
+      background: linear-gradient(
+        180deg,
+        rgba(255, 255, 255, ${(isLight ? 0.25 : 0.09 * (0.4 + k * 0.6)).toFixed(3)}) 0%,
+        rgba(${bgRgb}, ${bgAlpha.toFixed(3)}) 100%
+      ) !important;
       backdrop-filter: ${backdropSimple} !important;
       -webkit-backdrop-filter: ${backdropSimple} !important;
-      box-shadow: ${insetRim}, 0 6px 24px rgba(0, 0, 0, ${(params.shadowAlpha * 0.9).toFixed(3)}) !important;
+      box-shadow: ${insetRim}, 0 8px 28px rgba(0, 0, 0, ${(0.16 + params.shadowAlpha * 0.85).toFixed(3)}) !important;
     }
 
-    .dropdownMenu,
-    .dropdownContent,
-    .headerMenu,
-    .g-popup,
-    .modal__modal,
-    .queue,
-    .queue__panel {
-      background: rgba(${bgRgb}, ${Math.min(0.86, bgAlpha + 0.1).toFixed(3)}) !important;
+    /* Glass search input */
+    body .headerSearch__input,
+    body input.headerSearch__input {
+      background: rgba(${bgRgb}, ${Math.max(0.14, cardAlpha - 0.04).toFixed(3)}) !important;
+      border: 1px solid rgba(255, 255, 255, ${(rimAlpha * 0.65).toFixed(3)}) !important;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, ${(topSpecAlpha * 0.45).toFixed(3)}), inset 0 2px 6px rgba(0, 0, 0, 0.22) !important;
+      backdrop-filter: ${backdropBtn} !important;
+      -webkit-backdrop-filter: ${backdropBtn} !important;
+    }
+
+    /* Floating menus, popups, modals, queue panel & volume popover */
+    body .dropdownMenu,
+    body .dropdownContent,
+    body .headerMenu,
+    body .g-popup,
+    body .modal__modal,
+    body .queue,
+    body .queue__panel,
+    body .volume.expanded .volume__sliderWrapper,
+    body .volume__sliderWrapper:focus-within {
+      background: rgba(${bgRgb}, ${Math.min(0.68, bgAlpha + 0.08).toFixed(3)}) !important;
       backdrop-filter: ${backdrop} !important;
       -webkit-backdrop-filter: ${backdrop} !important;
-      border-color: rgba(255, 255, 255, ${(rimAlpha * 0.85).toFixed(3)}) !important;
+      border: 1px solid rgba(255, 255, 255, ${(rimAlpha * 0.9).toFixed(3)}) !important;
       box-shadow: ${insetRim}, ${shadow} !important;
     }
+
+    /* Content cards, sidebar modules & track-page panels */
+    body .sidebarModule,
+    body .listenEngagement,
+    body .commentForm__wrapper,
+    body .settingsForm,
+    body .mixedSelectionModule .playableTile__artwork,
+    body .collection__section .playableTile,
+    body .sound__body,
+    body .g-tabs {
+      background-color: rgba(${bgRgb}, ${cardAlpha.toFixed(3)}) !important;
+      backdrop-filter: ${backdropSimple} !important;
+      -webkit-backdrop-filter: ${backdropSimple} !important;
+    }
+
+    body .sidebarModule,
+    body .listenEngagement,
+    body .commentForm__wrapper,
+    body .settingsForm {
+      border: 1px solid rgba(255, 255, 255, ${(rimAlpha * 0.6).toFixed(3)}) !important;
+      border-radius: 10px !important;
+      box-shadow: ${insetRim}, 0 6px 20px rgba(0, 0, 0, ${(0.12 + params.shadowAlpha * 0.6).toFixed(3)}) !important;
+      padding: 12px 14px;
+    }
+
+    /* Volumetric 3D liquid-glass buttons across SoundCloud */
+    body .sc-button:not(.sc-button-cta):not(.playControl):not(.sc-button-nostyle):not([class*='ouwave-']),
+    body .sc-button-secondary:not([class*='ouwave-']),
+    body .playControls .skipControl,
+    body .playControls .shuffleControl,
+    body .playControls .repeatControl,
+    body .playControls .playbackSoundBadge__actions button,
+    body .playControls .playbackSoundBadge__showQueue,
+    body .playControls .volume__button {
+      background: ${btnGlassBg} !important;
+      border: 1px solid rgba(255, 255, 255, ${(rimAlpha * 0.85).toFixed(3)}) !important;
+      box-shadow: ${btnShadow} !important;
+      backdrop-filter: ${backdropBtn} !important;
+      -webkit-backdrop-filter: ${backdropBtn} !important;
+      border-radius: 9999px !important;
+      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, filter 0.14s ease !important;
+    }
+
+    body .sc-button:not(.sc-button-cta):not(.playControl):not(.sc-button-nostyle):not([class*='ouwave-']):hover,
+    body .sc-button-secondary:not([class*='ouwave-']):hover,
+    body .playControls .skipControl:hover,
+    body .playControls .shuffleControl:hover,
+    body .playControls .repeatControl:hover,
+    body .playControls .playbackSoundBadge__actions button:hover,
+    body .playControls .playbackSoundBadge__showQueue:hover,
+    body .playControls .volume__button:hover {
+      box-shadow: ${btnShadowHover} !important;
+      filter: brightness(1.12) !important;
+      transform: translateY(-1px) !important;
+    }
+
+    body .sc-button:not(.sc-button-cta):not(.playControl):not(.sc-button-nostyle):not([class*='ouwave-']):active,
+    body .playControls .skipControl:active,
+    body .playControls .shuffleControl:active,
+    body .playControls .repeatControl:active {
+      transform: scale(0.95) !important;
+      filter: brightness(0.96) !important;
+    }
+
+    /* Glossy orange glass accent for primary CTAs & bottom Play circle */
+    body .sc-button-cta,
+    body .sc-button-orange {
+      background: ${btnOrangeBg} !important;
+      border: 1px solid rgba(255, 210, 180, 0.55) !important;
+      box-shadow: inset 0 1.2px 0 rgba(255, 235, 220, 0.65), inset 0 -2px 5px rgba(120, 28, 0, 0.35), 0 6px 18px rgba(255, 85, 0, 0.34) !important;
+      backdrop-filter: ${backdropBtn} !important;
+      -webkit-backdrop-filter: ${backdropBtn} !important;
+    }
+
+    body .playControls .playControl {
+      box-shadow: inset 0 2px 3px rgba(255, 255, 255, 0.85), inset 0 -3px 6px rgba(0, 0, 0, 0.18), 0 6px 18px rgba(0, 0, 0, 0.42) !important;
+    }
   `;
+}
+
+function getWebiDoc(): Document | null {
+  try {
+    const iframe = document.querySelector<HTMLIFrameElement>(
+      'iframe.webiIframeV2Layout, iframe.webiIframe',
+    );
+    const doc = iframe?.contentDocument;
+    if (!doc || !doc.body) return null;
+    if (doc.location?.pathname?.includes('/pages/standby')) return null;
+    return doc;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -198,6 +349,8 @@ export class LiquidGlassController {
   private oled = false;
   private cachedDispUrl = '';
   private cachedDispIntensity = -1;
+
+  private iframeTimer: number | null = null;
 
   setState(intensity: number, theme: SiteTheme, oled: boolean): void {
     const nextInt = Math.max(0, Math.min(100, Math.round(intensity)));
@@ -215,10 +368,44 @@ export class LiquidGlassController {
     this.apply();
   }
 
+  private applyToDoc(doc: Document, css: string, svgMarkup?: string): void {
+    if (svgMarkup) {
+      let svg = doc.getElementById(SVG_ID) as SVGSVGElement | null;
+      if (!svg) {
+        svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.id = SVG_ID;
+        svg.setAttribute('width', '0');
+        svg.setAttribute('height', '0');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.style.cssText = 'position:fixed;width:0;height:0;overflow:hidden;pointer-events:none;';
+        (doc.body || doc.documentElement).appendChild(svg);
+      }
+      svg.innerHTML = svgMarkup;
+    }
+
+    let style = doc.getElementById(STYLE_ID) as HTMLStyleElement | null;
+    if (!style) {
+      style = doc.createElement('style');
+      style.id = STYLE_ID;
+    }
+    style.textContent = css;
+    // Always re-append as last style in <head> so Liquid Glass layers cleanly over OLED fills
+    (doc.head || doc.documentElement).appendChild(style);
+  }
+
   private apply(): void {
     if (this.intensity <= 0) {
       document.getElementById(SVG_ID)?.remove();
       document.getElementById(STYLE_ID)?.remove();
+      const webi = getWebiDoc();
+      if (webi) {
+        webi.getElementById(SVG_ID)?.remove();
+        webi.getElementById(STYLE_ID)?.remove();
+      }
+      if (this.iframeTimer !== null) {
+        clearInterval(this.iframeTimer);
+        this.iframeTimer = null;
+      }
       return;
     }
 
@@ -228,26 +415,26 @@ export class LiquidGlassController {
       this.cachedDispIntensity = this.intensity;
     }
 
-    if (this.cachedDispUrl) {
-      let svg = document.getElementById(SVG_ID) as SVGSVGElement | null;
-      if (!svg) {
-        svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svg.id = SVG_ID;
-        svg.setAttribute('width', '0');
-        svg.setAttribute('height', '0');
-        svg.setAttribute('aria-hidden', 'true');
-        svg.style.cssText = 'position:fixed;width:0;height:0;overflow:hidden;pointer-events:none;';
-        (document.body || document.documentElement).appendChild(svg);
-      }
-      svg.innerHTML = buildSvgMarkup(this.cachedDispUrl, params);
-    }
+    const svgMarkup = this.cachedDispUrl ? buildSvgMarkup(this.cachedDispUrl, params) : undefined;
+    const css = buildPageGlassCss(params, this.theme, this.oled);
+    this.applyToDoc(document, css, svgMarkup);
 
-    let style = document.getElementById(STYLE_ID) as HTMLStyleElement | null;
-    if (!style) {
-      style = document.createElement('style');
-      style.id = STYLE_ID;
-      (document.head || document.documentElement).appendChild(style);
+    const webi = getWebiDoc();
+    if (webi) this.applyToDoc(webi, css, svgMarkup);
+
+    if (this.iframeTimer === null) {
+      this.iframeTimer = window.setInterval(() => {
+        if (this.intensity <= 0) return;
+        const doc = getWebiDoc();
+        if (doc && !doc.getElementById(STYLE_ID)) {
+          const p = computeLiquidGlassParams(this.intensity);
+          this.applyToDoc(
+            doc,
+            buildPageGlassCss(p, this.theme, this.oled),
+            this.cachedDispUrl ? buildSvgMarkup(this.cachedDispUrl, p) : undefined,
+          );
+        }
+      }, 1200);
     }
-    style.textContent = buildPageGlassCss(params, this.theme, this.oled);
   }
 }

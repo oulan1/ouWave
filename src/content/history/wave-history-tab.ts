@@ -66,6 +66,40 @@ const PANEL_CSS = `
   .wh-wrap[data-oled="1"] .wh-art-wrap {
     background: #0a0a0a;
   }
+  .wh-wrap[data-lg="1"] {
+    padding: 18px 20px;
+    border-radius: 12px;
+    background: var(--ow-lg-card-bg, rgba(18, 18, 22, 0.3));
+    border: 1px solid var(--ow-lg-border, rgba(255, 255, 255, 0.24));
+    backdrop-filter: var(--ow-lg-backdrop, blur(14px) saturate(1.35));
+    -webkit-backdrop-filter: var(--ow-lg-backdrop, blur(14px) saturate(1.35));
+    box-shadow: var(--ow-lg-shadow, inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 12px 34px rgba(0, 0, 0, 0.32));
+  }
+  .wh-wrap[data-lg="1"] .wh-row:hover {
+    background: rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  }
+  .wh-wrap[data-lg="1"] .wh-btn:not(.primary) {
+    background: var(--ow-lg-btn-bg, linear-gradient(180deg, rgba(255,255,255,0.2), rgba(255,255,255,0.06)));
+    border-color: var(--ow-lg-border, rgba(255, 255, 255, 0.26));
+    border-radius: 9999px;
+    box-shadow: var(--ow-lg-btn-shadow);
+    backdrop-filter: var(--ow-lg-btn-backdrop, blur(10px) saturate(1.3));
+    -webkit-backdrop-filter: var(--ow-lg-btn-backdrop, blur(10px) saturate(1.3));
+    transition: transform 0.14s ease, box-shadow 0.16s ease, filter 0.14s ease;
+  }
+  .wh-wrap[data-lg="1"] .wh-btn:not(.primary):hover {
+    box-shadow: var(--ow-lg-btn-shadow-hover);
+    filter: brightness(1.12);
+    transform: translateY(-1px);
+  }
+  .wh-wrap[data-lg="1"] .wh-btn.primary,
+  .wh-wrap[data-lg="1"] .wh-play {
+    background: var(--ow-lg-btn-bg-orange, #ff5500);
+    border: 1px solid rgba(255, 220, 195, 0.56);
+    border-radius: 9999px;
+    box-shadow: inset 0 1.2px 0 rgba(255, 238, 225, 0.68), inset 0 -2px 5px rgba(120, 28, 0, 0.34), 0 5px 15px rgba(255, 85, 0, 0.36);
+  }
   .wh-header {
     display: flex;
     align-items: center;
@@ -332,6 +366,7 @@ export class WaveHistoryTab {
   private latestTheme: SiteTheme = 'dark';
   private latestFont = '';
   private latestOled = false;
+  private latestLg = false;
   private handlers: WaveHistoryTabHandlers;
 
   constructor(handlers: WaveHistoryTabHandlers) {
@@ -473,7 +508,7 @@ export class WaveHistoryTab {
     this.mixLoading.add(id);
     this.lastRenderKey = '';
     if (this.activeTab === id) {
-      this.sync(this.latestItems, this.latestTheme, this.latestFont, this.latestOled);
+      this.sync(this.latestItems, this.latestTheme, this.latestFont, this.latestOled, this.latestLg);
     }
     void this.handlers
       .onLoadMix(id, force)
@@ -484,7 +519,7 @@ export class WaveHistoryTab {
         this.mixLoading.delete(id);
         this.lastRenderKey = '';
         if (this.activeTab === id) {
-          this.sync(this.latestItems, this.latestTheme, this.latestFont, this.latestOled);
+          this.sync(this.latestItems, this.latestTheme, this.latestFont, this.latestOled, this.latestLg);
         }
       });
   }
@@ -499,11 +534,13 @@ export class WaveHistoryTab {
     theme: SiteTheme,
     fontFamily: string,
     oled = false,
+    liquidGlass = false,
   ): void {
     this.latestItems = items;
     this.latestTheme = theme;
     this.latestFont = fontFamily;
     this.latestOled = oled;
+    this.latestLg = liquidGlass;
 
     const onLibrary = isLibraryRoute(location.pathname);
     if (!onLibrary) {
@@ -538,7 +575,7 @@ export class WaveHistoryTab {
           if (def.id !== 'history') {
             this.ensureMixLoaded(def.id, false);
           }
-          this.sync(this.latestItems, this.latestTheme, this.latestFont, this.latestOled);
+          this.sync(this.latestItems, this.latestTheme, this.latestFont, this.latestOled, this.latestLg);
         });
         li.appendChild(link);
         anchorNode.after(li);
@@ -685,8 +722,8 @@ export class WaveHistoryTab {
         }));
 
     const renderKey = isMix
-      ? `${tabId}|${theme}|${oledFlag}|${fontFamily}|${mixBusy ? 1 : 0}|${mixRec?.updatedAt ?? 0}|${mixTracks.length}|${mixTracks[0]?.id ?? 0}`
-      : `history|${theme}|${oledFlag}|${fontFamily}|${items.length}|${items[0]?.trackId ?? 0}|${items[0]?.playedAt ?? 0}|${items[items.length - 1]?.trackId ?? 0}`;
+      ? `${tabId}|${theme}|${oledFlag}|${this.latestLg ? 1 : 0}|${fontFamily}|${mixBusy ? 1 : 0}|${mixRec?.updatedAt ?? 0}|${mixTracks.length}|${mixTracks[0]?.id ?? 0}`
+      : `history|${theme}|${oledFlag}|${this.latestLg ? 1 : 0}|${fontFamily}|${items.length}|${items[0]?.trackId ?? 0}|${items[0]?.playedAt ?? 0}|${items[items.length - 1]?.trackId ?? 0}`;
 
     if (this.lastRenderKey === renderKey && this.wrap.children.length > 0) {
       return;
@@ -697,6 +734,8 @@ export class WaveHistoryTab {
     this.wrap.setAttribute('data-theme', theme);
     if (oledFlag) this.wrap.setAttribute('data-oled', '1');
     else this.wrap.removeAttribute('data-oled');
+    if (this.latestLg) this.wrap.setAttribute('data-lg', '1');
+    else this.wrap.removeAttribute('data-lg');
     this.wrap.innerHTML = '';
 
     const header = document.createElement('div');
