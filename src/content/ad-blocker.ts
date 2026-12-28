@@ -33,7 +33,9 @@ const AD_BLOCK_CSS = `
 `;
 
 const PROMO_TEXT_RE =
-  /^(Try Next Pro|Try Artist Pro|Попробовать Next Pro|Попробовать Artist Pro|Go\+?\s+ad-free|Upgrade to|Get unlimited uploads|Безлимитная загрузка)$/i;
+  /^(Try Next Pro|Try Artist Pro|Попробовать Next Pro|Попробовать Artist Pro|Go\+?\s+ad-free|Upgrade to|Get unlimited uploads|Безлимитная загрузка|Unlock Artist tools.*)$/i;
+
+const ARTIST_TOOLS_RE = /^(ARTIST TOOLS|ИНСТРУМЕНТЫ АРТИСТА|Unlock Artist tools from)/i;
 
 const PROMOTED_BADGE_RE = /^(Promoted|Sponsored|Реклама|Продвигается)$/i;
 
@@ -81,6 +83,32 @@ export class SoundCloudAdBlocker {
           this.hideElement(el);
         }
       });
+
+    // 1b. Hide the entire "ARTIST TOOLS / Unlock Artist tools from $3.25/month" sidebar promo card
+    document
+      .querySelectorAll<HTMLElement>('.sidebarModule, aside section, .l-sidebar-right > div, [class*="artistTools" i], [class*="upsell" i]')
+      .forEach((box) => {
+        if (box.getAttribute('data-ouwave-ad-hidden') === '1') return;
+        const txt = (box.textContent ?? '').trim();
+        if (txt.length > 0 && txt.length < 400 && (ARTIST_TOOLS_RE.test(txt) || /Unlock Artist tools/i.test(txt))) {
+          this.hideElement(box);
+        }
+      });
+
+    // Fallback: locate the heading or purple strip directly and hide its enclosing card
+    document.querySelectorAll<HTMLElement>('h2, h3, span, a, p, div').forEach((el) => {
+      if (el.children.length > 2) return;
+      const txt = (el.textContent ?? '').trim();
+      if (!txt || txt.length > 60) return;
+      if (ARTIST_TOOLS_RE.test(txt)) {
+        const card = el.closest<HTMLElement>('.sidebarModule, article, section, [class*="module" i]') ?? el.parentElement;
+        if (card && card !== document.body && card !== document.documentElement && (card.textContent ?? '').length < 500) {
+          this.hideElement(card);
+        } else {
+          this.hideElement(el);
+        }
+      }
+    });
 
     // 2. Hide promoted feed/stream items labeled "Promoted" / "Sponsored" / "Реклама"
     document

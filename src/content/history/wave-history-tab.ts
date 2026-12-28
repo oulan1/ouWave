@@ -35,8 +35,8 @@ const TAB_LINK_CSS = `
   }
   .ouwave-lib-tab.active .ouwave-tab-link,
   .ouwave-lib-tab .ouwave-tab-link.active {
-    color: #ff5500 !important;
-    border-bottom: 2px solid #ff5500 !important;
+    color: var(--ow-accent, #ff5500) !important;
+    border-bottom: 2px solid var(--ow-accent, #ff5500) !important;
   }
   .ouwave-lib-tab.active .ouwave-tab-link::after {
     display: none;
@@ -147,12 +147,12 @@ const PANEL_CSS = `
     border-color: rgba(0, 0, 0, 0.18);
   }
   .wh-btn:hover {
-    border-color: #ff5500;
-    color: #ff5500;
+    border-color: var(--ow-accent, #ff5500);
+    color: var(--ow-accent, #ff5500);
   }
   .wh-btn.primary {
-    background: #ff5500;
-    border-color: #ff5500;
+    background: var(--ow-accent, #ff5500);
+    border-color: var(--ow-accent, #ff5500);
     color: #ffffff;
   }
   .wh-btn.primary:hover {
@@ -183,7 +183,7 @@ const PANEL_CSS = `
     height: 34px;
     border-radius: 9999px;
     border: none;
-    background: #ff5500;
+    background: var(--ow-accent, #ff5500);
     color: #fff;
     display: inline-flex;
     align-items: center;
@@ -208,7 +208,7 @@ const PANEL_CSS = `
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #ff5500;
+    color: var(--ow-accent, #ff5500);
   }
   .wh-wrap[data-theme="light"] .wh-art-wrap {
     background: #f0f0f0;

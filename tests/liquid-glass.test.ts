@@ -5,7 +5,10 @@ import {
   rrSDF,
 } from '../src/content/liquid-glass';
 import {
+  DEFAULT_ACCENT_COLOR,
   DEFAULT_LIQUID_GLASS_CONFIG,
+  sanitizeAccentColor,
+  sanitizeCustomBgConfig,
   sanitizeLiquidGlassConfig,
   sanitizeLiquidGlassIntensity,
 } from '../src/shared/storage';
@@ -63,5 +66,44 @@ describe('Liquid Glass math port (ybouane/liquidglass)', () => {
     expect(p.fresnel).toBe(0);
     expect(p.topSpecular).toBe(0);
     expect(p.shadowAlpha).toBe(0);
+  });
+
+  it('uses the requested v4.3.0 Liquid Glass defaults and sanitizes accent & custom background configs', () => {
+    expect(DEFAULT_LIQUID_GLASS_CONFIG).toEqual({
+      intensity: 100,
+      blurPx: 2.5,
+      refraction: 0.25,
+      chromAberration: 0.015,
+      edgeHighlight: 0.02,
+      topSpecular: 0.04,
+      opacity: 0.2,
+      saturation: 1.5,
+      brightness: 1.1,
+      cornerRadius: 24,
+      shadowOpacity: 0.02,
+    });
+    expect(sanitizeAccentColor('#A855F7')).toBe('#a855f7');
+    expect(sanitizeAccentColor('invalid')).toBe(DEFAULT_ACCENT_COLOR);
+
+    const bg = sanitizeCustomBgConfig({
+      enabled: true,
+      hasImage: true,
+      brightness: 300,
+      blurPx: -5,
+      dimOpacity: 95,
+      noise: 80,
+      saturation: 250,
+      scale: 90,
+    });
+    expect(bg).toEqual({
+      enabled: true,
+      hasImage: true,
+      brightness: 160,
+      blurPx: 0,
+      dimOpacity: 85,
+      noise: 60,
+      saturation: 200,
+      scale: 100,
+    });
   });
 });

@@ -776,6 +776,20 @@ export async function saveSmartMix(mix: SmartMixRecord): Promise<void> {
   await txComplete(tx);
 }
 
+const WALLPAPER_SETTINGS_KEY = 'custom_wallpaper_data_url';
+
+export async function saveCustomWallpaper(dataUrl: string): Promise<void> {
+  await setSetting(WALLPAPER_SETTINGS_KEY, dataUrl);
+}
+
+export async function getCustomWallpaper(): Promise<string> {
+  return getSetting<string>(WALLPAPER_SETTINGS_KEY, '');
+}
+
+export async function clearCustomWallpaper(): Promise<void> {
+  await setSetting(WALLPAPER_SETTINGS_KEY, '');
+}
+
 export async function resetAllWaveData(options?: { preserveBaseline?: boolean }): Promise<void> {
   const db = await openDatabase();
   // Preserve cached lyrics across wave resets so karaoke stays instant

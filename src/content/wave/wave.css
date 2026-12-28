@@ -19,8 +19,8 @@
   --ow-text: #ffffff;
   --ow-text-secondary: #a3a3a3;
   --ow-text-muted: #767676;
-  --ow-accent: #ff5500;
-  --ow-accent-hover: #ff6a1f;
+  --ow-accent: var(--ow-user-accent, #ff5500);
+  --ow-accent-hover: var(--ow-user-accent-hover, #ff6a1f);
   --ow-chip-bg: #222222;
   --ow-chip-border: rgba(255, 255, 255, 0.1);
   --ow-danger: #ef4444;
@@ -108,7 +108,7 @@
 }
 
 .ow-root[data-lg='1'] .ow-chip.active {
-  background: var(--ow-lg-btn-bg-orange, #ff5500);
+  background: var(--ow-lg-btn-bg-orange, var(--ow-accent, #ff5500));
   border-color: rgba(255, 220, 195, 0.58);
   box-shadow: inset 0 1px 0 rgba(255, 235, 220, 0.65), 0 4px 14px rgba(255, 85, 0, 0.34);
 }

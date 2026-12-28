@@ -192,6 +192,17 @@ export interface LiquidGlassConfig {
   shadowOpacity: number; // 0..0.8
 }
 
+export interface CustomBackgroundConfig {
+  enabled: boolean;
+  hasImage: boolean;
+  brightness: number; // 20..160 (%)
+  blurPx: number; // 0..24
+  dimOpacity: number; // 0..85 (%)
+  noise: number; // 0..60 (%)
+  saturation: number; // 0..200 (%)
+  scale: number; // 100..130 (%)
+}
+
 export interface ExtensionSettings {
   localizerEnabled: boolean;
   ramOptimizationEnabled: boolean;
@@ -202,6 +213,8 @@ export interface ExtensionSettings {
   crossfadeSeconds: number;
   liquidGlassIntensity: number;
   liquidGlassConfig: LiquidGlassConfig;
+  accentColor: string;
+  customBackground: CustomBackgroundConfig;
   defaultPlaylistId: number | null;
   defaultPlaylistTitle: string;
   equalizer: EqualizerSettings;
@@ -218,6 +231,8 @@ export const STORAGE_KEYS = {
   crossfadeSeconds: 'ouwave_crossfade_seconds',
   liquidGlassIntensity: 'ouwave_liquid_glass',
   liquidGlassConfig: 'ouwave_liquid_glass_config',
+  accentColor: 'ouwave_accent_color',
+  customBackground: 'ouwave_custom_bg_config',
   defaultPlaylistId: 'ouwave_default_playlist_id',
   defaultPlaylistTitle: 'ouwave_default_playlist_title',
   equalizer: 'ouwave_eq_settings',

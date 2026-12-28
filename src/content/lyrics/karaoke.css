@@ -40,7 +40,7 @@
   --kr-text: #ffffff;
   --kr-dim: rgba(255, 255, 255, 0.36);
   --kr-sec: rgba(255, 255, 255, 0.68);
-  --kr-accent: #ff5500;
+  --kr-accent: var(--ow-user-accent, #ff5500);
 
   width: min(920px, 94vw);
   height: min(84vh, 800px);

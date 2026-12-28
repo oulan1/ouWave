@@ -1,25 +1,74 @@
 import { DEFAULT_EQ_SETTINGS, clampDb, normalizeBands } from './eq-presets';
 import {
   STORAGE_KEYS,
+  type CustomBackgroundConfig,
   type EqualizerSettings,
   type ExtensionSettings,
   type LiquidGlassConfig,
   type UpdateCache,
 } from './types';
 
-export const DEFAULT_LIQUID_GLASS_CONFIG: LiquidGlassConfig = {
-  intensity: 0,
-  blurPx: 14,
-  refraction: 0.69,
-  chromAberration: 0.05,
-  edgeHighlight: 0.22,
-  topSpecular: 0.28,
-  opacity: 0.26,
-  saturation: 1.35,
-  brightness: 1.04,
-  cornerRadius: 12,
-  shadowOpacity: 0.28,
+export const DEFAULT_ACCENT_COLOR = '#ff5500';
+
+export const ACCENT_PRESETS: { id: string; name: string; color: string }[] = [
+  { id: 'sc', name: 'SoundCloud', color: '#ff5500' },
+  { id: 'purple', name: 'ouWave', color: '#a855f7' },
+  { id: 'emerald', name: 'Изумруд', color: '#10b981' },
+  { id: 'blue', name: 'Океан', color: '#38bdf8' },
+  { id: 'rose', name: 'Роза', color: '#f43f5e' },
+  { id: 'gold', name: 'Золото', color: '#f59e0b' },
+  { id: 'crimson', name: 'Рубин', color: '#ef4444' },
+  { id: 'ice', name: 'Лёд', color: '#e2e8f0' },
+];
+
+export const DEFAULT_CUSTOM_BG_CONFIG: CustomBackgroundConfig = {
+  enabled: false,
+  hasImage: false,
+  brightness: 85,
+  blurPx: 4,
+  dimOpacity: 42,
+  noise: 12,
+  saturation: 110,
+  scale: 105,
 };
+
+export const DEFAULT_LIQUID_GLASS_CONFIG: LiquidGlassConfig = {
+  intensity: 100,
+  blurPx: 2.5,
+  refraction: 0.25,
+  chromAberration: 0.015,
+  edgeHighlight: 0.02,
+  topSpecular: 0.04,
+  opacity: 0.2,
+  saturation: 1.5,
+  brightness: 1.1,
+  cornerRadius: 24,
+  shadowOpacity: 0.02,
+};
+
+export function sanitizeAccentColor(raw: unknown): string {
+  if (typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.trim())) {
+    return raw.trim().toLowerCase();
+  }
+  return DEFAULT_ACCENT_COLOR;
+}
+
+export function sanitizeCustomBgConfig(
+  raw?: Partial<CustomBackgroundConfig> | null,
+): CustomBackgroundConfig {
+  const d = DEFAULT_CUSTOM_BG_CONFIG;
+  if (!raw || typeof raw !== 'object') return { ...d };
+  return {
+    enabled: Boolean(raw.enabled),
+    hasImage: Boolean(raw.hasImage),
+    brightness: Math.round(clampNum(raw.brightness, 20, 160, d.brightness)),
+    blurPx: Math.round(clampNum(raw.blurPx, 0, 24, d.blurPx) * 2) / 2,
+    dimOpacity: Math.round(clampNum(raw.dimOpacity, 0, 85, d.dimOpacity)),
+    noise: Math.round(clampNum(raw.noise, 0, 60, d.noise)),
+    saturation: Math.round(clampNum(raw.saturation, 0, 200, d.saturation)),
+    scale: Math.round(clampNum(raw.scale, 100, 130, d.scale)),
+  };
+}
 
 function clampNum(raw: unknown, min: number, max: number, fallback: number): number {
   const n = typeof raw === 'number' && Number.isFinite(raw) ? raw : fallback;
@@ -83,6 +132,7 @@ export function sanitizeEqSettings(raw?: Partial<EqualizerSettings> | null): Equ
 }
 
 const TASTE_ONLY_MIGRATION_KEY = 'ouwave_taste_only_default_v35';
+const LG_DEFAULTS_MIGRATION_KEY = 'ouwave_lg_defaults_v43';
 
 export function sanitizeCrossfadeSeconds(raw: unknown): number {
   const n = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : 0;
@@ -107,7 +157,10 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
     STORAGE_KEYS.crossfadeSeconds,
     STORAGE_KEYS.liquidGlassIntensity,
     STORAGE_KEYS.liquidGlassConfig,
+    STORAGE_KEYS.accentColor,
+    STORAGE_KEYS.customBackground,
     TASTE_ONLY_MIGRATION_KEY,
+    LG_DEFAULTS_MIGRATION_KEY,
     STORAGE_KEYS.defaultPlaylistId,
     STORAGE_KEYS.defaultPlaylistTitle,
     STORAGE_KEYS.equalizer,
@@ -132,6 +185,25 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
         : true; // ON by default
   }
 
+  let liquidGlassConfig: LiquidGlassConfig;
+  if (raw[LG_DEFAULTS_MIGRATION_KEY] !== true) {
+    liquidGlassConfig = { ...DEFAULT_LIQUID_GLASS_CONFIG };
+    try {
+      await chrome.storage.local.set({
+        [STORAGE_KEYS.liquidGlassIntensity]: liquidGlassConfig.intensity,
+        [STORAGE_KEYS.liquidGlassConfig]: liquidGlassConfig,
+        [LG_DEFAULTS_MIGRATION_KEY]: true,
+      });
+    } catch {
+      // ignore read-only storage mocks
+    }
+  } else {
+    liquidGlassConfig = sanitizeLiquidGlassConfig(
+      raw[STORAGE_KEYS.liquidGlassConfig] as Partial<LiquidGlassConfig> | undefined,
+      sanitizeLiquidGlassIntensity(raw[STORAGE_KEYS.liquidGlassIntensity]),
+    );
+  }
+
   return {
     localizerEnabled:
       typeof raw[STORAGE_KEYS.localizerEnabled] === 'boolean'
@@ -149,10 +221,11 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
     snowEnabled: Boolean(raw[STORAGE_KEYS.snowEnabled]),
     oledEnabled: Boolean(raw[STORAGE_KEYS.oledEnabled]),
     crossfadeSeconds: sanitizeCrossfadeSeconds(raw[STORAGE_KEYS.crossfadeSeconds]),
-    liquidGlassIntensity: sanitizeLiquidGlassIntensity(raw[STORAGE_KEYS.liquidGlassIntensity]),
-    liquidGlassConfig: sanitizeLiquidGlassConfig(
-      raw[STORAGE_KEYS.liquidGlassConfig] as Partial<LiquidGlassConfig> | undefined,
-      sanitizeLiquidGlassIntensity(raw[STORAGE_KEYS.liquidGlassIntensity]),
+    liquidGlassIntensity: liquidGlassConfig.intensity,
+    liquidGlassConfig,
+    accentColor: sanitizeAccentColor(raw[STORAGE_KEYS.accentColor]),
+    customBackground: sanitizeCustomBgConfig(
+      raw[STORAGE_KEYS.customBackground] as Partial<CustomBackgroundConfig> | undefined,
     ),
     defaultPlaylistId:
       typeof raw[STORAGE_KEYS.defaultPlaylistId] === 'number'
@@ -212,6 +285,20 @@ export async function setLiquidGlassConfig(config: LiquidGlassConfig): Promise<L
     [STORAGE_KEYS.liquidGlassIntensity]: clean.intensity,
     [STORAGE_KEYS.liquidGlassConfig]: clean,
   });
+  return clean;
+}
+
+export async function setAccentColor(color: string): Promise<string> {
+  const clean = sanitizeAccentColor(color);
+  await chrome.storage.local.set({ [STORAGE_KEYS.accentColor]: clean });
+  return clean;
+}
+
+export async function setCustomBgConfig(
+  config: CustomBackgroundConfig,
+): Promise<CustomBackgroundConfig> {
+  const clean = sanitizeCustomBgConfig(config);
+  await chrome.storage.local.set({ [STORAGE_KEYS.customBackground]: clean });
   return clean;
 }
 

@@ -18,8 +18,8 @@
   --eq-border: rgba(255, 255, 255, 0.12);
   --eq-text: #ffffff;
   --eq-text-sec: #a3a3a3;
-  --eq-accent: #ff5500;
-  --eq-accent-hover: #ff6a1f;
+  --eq-accent: var(--ow-user-accent, #ff5500);
+  --eq-accent-hover: var(--ow-user-accent-hover, #ff6a1f);
 
   background: var(--eq-surface);
   color: var(--eq-text);
@@ -624,8 +624,8 @@
   width: 9px;
   height: 9px;
   border-radius: 9999px;
-  background: #ff5500;
-  box-shadow: 0 0 10px rgba(255, 85, 0, 0.9);
+  background: var(--eq-accent);
+  box-shadow: 0 0 10px var(--eq-accent);
 }
 
 .lg-stage-hint {
@@ -646,6 +646,112 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: 9px;
+}
+
+/* Theme & Custom Wallpaper Studio */
+.ts-color-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px 0 6px;
+  border-radius: 9999px;
+  border: 1px solid var(--eq-border);
+  background: var(--eq-bg);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ts-color-picker input[type='color'] {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.ts-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ts-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--eq-border);
+  background: var(--eq-bg);
+  color: var(--eq-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.12s ease, transform 0.12s ease;
+}
+
+.ts-swatch:hover {
+  transform: translateY(-1px);
+  border-color: var(--eq-text-sec);
+}
+
+.ts-swatch.active {
+  border-color: var(--eq-accent);
+  box-shadow: 0 0 0 1px var(--eq-accent);
+}
+
+.ts-swatch-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.ts-bg-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ts-bg-preview {
+  position: relative;
+  width: 100%;
+  height: 92px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--eq-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ts-bg-preview-img {
+  position: absolute;
+  inset: -12px;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+.ts-bg-preview-dim {
+  position: absolute;
+  inset: 0;
+}
+
+.ts-bg-preview-label {
+  position: relative;
+  z-index: 2;
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
 }
 
 @media (max-width: 720px) {

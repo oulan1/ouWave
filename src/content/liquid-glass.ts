@@ -253,8 +253,13 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
       ].filter(Boolean).join(', ')
     : 'none';
 
+  const [ar, ag, ab] = (() => {
+    const raw = getComputedStyle(document.documentElement).getPropertyValue('--ow-accent-rgb').trim();
+    const parts = raw.split(',').map((s) => Number(s.trim()));
+    return parts.length === 3 && parts.every(Number.isFinite) ? parts : [255, 85, 0];
+  })();
   const btnOrangeBg =
-    `linear-gradient(180deg, rgba(255, 130, 56, 0.92) 0%, rgba(255, 85, 0, 0.82) 56%, rgba(215, 62, 0, 0.9) 100%)`;
+    `linear-gradient(180deg, rgba(${ar}, ${ag}, ${ab}, 0.94) 0%, rgba(${ar}, ${ag}, ${ab}, 0.78) 56%, rgba(${Math.max(0, ar - 35)}, ${Math.max(0, ag - 20)}, ${Math.max(0, ab - 20)}, 0.92) 100%)`;
 
   const hasFilter = params.refract > 0.005;
   const backdropCore = `blur(${params.blurPx.toFixed(1)}px) saturate(${params.saturate.toFixed(2)}) brightness(${params.brightness.toFixed(2)})`;
@@ -466,10 +471,22 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
     body .playControls .playbackSoundBadge__actions button svg,
     body .playControls .playbackSoundBadge__showQueue svg,
     body .playControls .volume__button svg {
-      width: 15px !important;
-      height: 15px !important;
+      width: 14px !important;
+      height: 14px !important;
+      max-width: 14px !important;
+      max-height: 14px !important;
       margin: 0 !important;
       display: block !important;
+    }
+
+    body .playControls .shuffleControl {
+      background-size: 14px 14px !important;
+    }
+
+    body .playControls .shuffleControl::before,
+    body .playControls .shuffleControl svg {
+      transform: scale(0.78) !important;
+      transform-origin: center !important;
     }
 
     body .sc-button:not(.sc-button-cta):not(.playControl):not(.sc-button-nostyle):not([class*='ouwave-']):hover,

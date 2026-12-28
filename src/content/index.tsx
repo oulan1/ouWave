@@ -9,8 +9,10 @@ import {
   applyTasteBaseline,
   applyWeeklyDecayIfDue,
   banTrack,
+  clearCustomWallpaper,
   clearSessionHistory,
   getAllCachedArtworks,
+  getCustomWallpaper,
   getListeningStatsSummary,
   getSessionHistory,
   getSetting,
@@ -25,6 +27,7 @@ import {
   resetAllWaveData,
   runV101WeightCleanup,
   runV103ColdStartBoost,
+  saveCustomWallpaper,
   saveWaveFilters,
   unbanTrack,
   unmuteArtist,
@@ -67,10 +70,16 @@ import {
 } from '../shared/scoring';
 import { loadOrBuildSmartMix } from '../shared/smart-mixes';
 import {
+  DEFAULT_ACCENT_COLOR,
+  DEFAULT_CUSTOM_BG_CONFIG,
   DEFAULT_LIQUID_GLASS_CONFIG,
   getStorageValues,
+  sanitizeAccentColor,
+  sanitizeCustomBgConfig,
   sanitizeLiquidGlassConfig,
+  setAccentColor,
   setCrossfadeSeconds,
+  setCustomBgConfig,
   setEqualizerSettings,
   setLiquidGlassConfig,
   setOledEnabled,
@@ -80,6 +89,7 @@ import { DEFAULT_EQ_SETTINGS } from '../shared/eq-presets';
 import {
   DEFAULT_WAVE_FILTERS,
   STORAGE_KEYS,
+  type CustomBackgroundConfig,
   type EqualizerSettings,
   type LiquidGlassConfig,
   type MemoryStats,
@@ -93,6 +103,8 @@ import {
 } from '../shared/types';
 import { fetchLrclibLyrics, findActiveLyricIndex, type ParsedLyrics } from '../shared/lyrics';
 import { SoundCloudAdBlocker } from './ad-blocker';
+import { AccentThemeController } from './accent-theme';
+import { CustomBackgroundController } from './custom-background';
 import { DomOptimizer } from './dom-optimizer';
 import { LiquidGlassController } from './liquid-glass';
 import { OledModeController } from './oled-mode';
@@ -159,6 +171,9 @@ class OuWaveContentApp {
   private oledEnabled = false;
   private crossfadeSeconds = 0;
   private liquidGlassConfig: LiquidGlassConfig = { ...DEFAULT_LIQUID_GLASS_CONFIG };
+  private accentColor = DEFAULT_ACCENT_COLOR;
+  private bgConfig: CustomBackgroundConfig = { ...DEFAULT_CUSTOM_BG_CONFIG };
+  private bgDataUrl = '';
   private crossfadeInProgress = false;
   private sessionContext: SessionContext = createEmptySessionContext();
   private lastSkippedGenre = '';
@@ -172,6 +187,8 @@ class OuWaveContentApp {
   private filters: WaveFilters = { ...DEFAULT_WAVE_FILTERS };
 
   private domOptimizer = new DomOptimizer();
+  private accentTheme = new AccentThemeController();
+  private customBg = new CustomBackgroundController();
   private liquidGlass = new LiquidGlassController();
   private oledController = new OledModeController();
   private snowOverlay = new SnowOverlay();
@@ -404,15 +421,23 @@ class OuWaveContentApp {
     this.oledEnabled = stored.oledEnabled;
     this.crossfadeSeconds = stored.crossfadeSeconds;
     this.liquidGlassConfig = stored.liquidGlassConfig;
+    this.accentColor = stored.accentColor;
+    this.bgConfig = stored.customBackground;
     this.defaultPlaylistId = stored.defaultPlaylistId;
     this.defaultPlaylistTitle = stored.defaultPlaylistTitle;
     this.domOptimizer.setEnabled(stored.ramOptimizationEnabled);
     this.adBlocker.setEnabled(stored.adBlockEnabled);
+    this.accentTheme.setColor(this.accentColor);
     this.oledController.setState(this.oledEnabled, this.theme);
     this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
     this.snowOverlay.setTheme(this.theme);
     this.snowOverlay.setEnabled(this.snowEnabled);
     this.supporterBadges.start();
+    void getCustomWallpaper().then((url) => {
+      this.bgDataUrl = url;
+      this.customBg.setState(this.bgConfig, url);
+      this.renderEq();
+    });
     this.postToMain({ type: 'SET_RAM_OPT', enabled: stored.ramOptimizationEnabled });
     this.postToMain({ type: 'SET_EQ_SETTINGS', settings: this.eqSettings });
 
@@ -491,6 +516,23 @@ class OuWaveContentApp {
           this.oledEnabled,
           this.liquidGlassConfig.intensity > 0,
         );
+      }
+      if (changes[STORAGE_KEYS.accentColor]) {
+        this.accentColor = sanitizeAccentColor(changes[STORAGE_KEYS.accentColor].newValue);
+        this.accentTheme.setColor(this.accentColor);
+        this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
+        this.applyAccentToHosts();
+        this.renderEq();
+      }
+      if (changes[STORAGE_KEYS.customBackground]?.newValue) {
+        this.bgConfig = sanitizeCustomBgConfig(
+          changes[STORAGE_KEYS.customBackground].newValue as Partial<CustomBackgroundConfig>,
+        );
+        void getCustomWallpaper().then((url) => {
+          this.bgDataUrl = url;
+          this.customBg.setState(this.bgConfig, url);
+          this.renderEq();
+        });
       }
       if (changes[STORAGE_KEYS.defaultPlaylistId] || changes[STORAGE_KEYS.defaultPlaylistTitle]) {
         if (changes[STORAGE_KEYS.defaultPlaylistId]) {
@@ -1991,6 +2033,7 @@ class OuWaveContentApp {
 
   private renderKaraoke(): void {
     if (!this.karaokeMountRoot || !this.karaokeHost?.isConnected) return;
+    this.accentTheme.applyToShadowHost(this.karaokeHost);
     const t = this.karaokeTarget;
     const isWave = t?.source === 'wave';
     render(
@@ -2151,6 +2194,7 @@ class OuWaveContentApp {
   }
 
   private renderWave(): void {
+    this.accentTheme.applyToShadowHost(this.waveHost);
     this.syncBottomBar();
     if (this.karaokeOpen && this.karaokeTarget?.source === 'wave') {
       this.renderKaraoke();
@@ -2206,8 +2250,16 @@ class OuWaveContentApp {
     );
   }
 
+  private applyAccentToHosts(): void {
+    this.accentTheme.applyToShadowHost(this.waveHost);
+    this.accentTheme.applyToShadowHost(this.eqHost);
+    this.accentTheme.applyToShadowHost(this.karaokeHost);
+    this.accentTheme.applyToShadowHost(document.getElementById('ouwave-history-panel-host'));
+  }
+
   private renderEq(): void {
     if (!this.eqMountRoot || !this.eqHost?.isConnected) return;
+    this.applyAccentToHosts();
     render(
       <SettingsEqualizer
         theme={this.theme}
@@ -2217,10 +2269,14 @@ class OuWaveContentApp {
         snowEnabled={this.snowEnabled}
         crossfadeSeconds={this.crossfadeSeconds}
         liquidGlassConfig={this.liquidGlassConfig}
+        accentColor={this.accentColor}
+        bgConfig={this.bgConfig}
+        bgPreviewUrl={this.bgDataUrl}
         onChange={(next) => void this.handleEqChange(next)}
         onToggleOled={(enabled) => {
           this.oledEnabled = enabled;
           this.oledController.setState(enabled, this.theme);
+          this.customBg.setState(this.bgConfig, this.bgDataUrl);
           this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
           this.renderWave();
           this.renderEq();
@@ -2247,6 +2303,36 @@ class OuWaveContentApp {
           this.renderKaraoke();
           this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassConfig.intensity > 0);
           void setLiquidGlassConfig(this.liquidGlassConfig);
+        }}
+        onChangeAccent={(color) => {
+          this.accentColor = sanitizeAccentColor(color);
+          this.accentTheme.setColor(this.accentColor);
+          this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
+          this.applyAccentToHosts();
+          this.renderWave();
+          this.renderEq();
+          this.renderKaraoke();
+          void setAccentColor(this.accentColor);
+        }}
+        onChangeBgConfig={(next) => {
+          this.bgConfig = sanitizeCustomBgConfig(next);
+          this.customBg.setState(this.bgConfig, this.bgDataUrl);
+          this.renderEq();
+          void setCustomBgConfig(this.bgConfig);
+        }}
+        onUploadWallpaper={(dataUrl) => {
+          this.bgDataUrl = dataUrl;
+          this.bgConfig = sanitizeCustomBgConfig({ ...this.bgConfig, enabled: true, hasImage: true });
+          this.customBg.setState(this.bgConfig, dataUrl);
+          this.renderEq();
+          void saveCustomWallpaper(dataUrl).then(() => setCustomBgConfig(this.bgConfig));
+        }}
+        onRemoveWallpaper={() => {
+          this.bgDataUrl = '';
+          this.bgConfig = sanitizeCustomBgConfig({ ...this.bgConfig, enabled: false, hasImage: false });
+          this.customBg.setState(this.bgConfig, '');
+          this.renderEq();
+          void clearCustomWallpaper().then(() => setCustomBgConfig(this.bgConfig));
         }}
       />,
       this.eqMountRoot,

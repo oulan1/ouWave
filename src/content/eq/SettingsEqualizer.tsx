@@ -9,6 +9,7 @@ import {
   clampDb,
 } from '../../shared/eq-presets';
 import type {
+  CustomBackgroundConfig,
   EqualizerPreset,
   EqualizerSettings,
   LiquidGlassConfig,
@@ -16,6 +17,7 @@ import type {
 } from '../../shared/types';
 import type { SiteTheme } from '../theme';
 import { LiquidGlassLab } from './LiquidGlassLab';
+import { ThemeStudio } from './ThemeStudio';
 
 export interface SettingsEqualizerProps {
   theme: SiteTheme;
@@ -25,11 +27,18 @@ export interface SettingsEqualizerProps {
   snowEnabled: boolean;
   crossfadeSeconds: number;
   liquidGlassConfig: LiquidGlassConfig;
+  accentColor: string;
+  bgConfig: CustomBackgroundConfig;
+  bgPreviewUrl: string;
   onChange: (next: EqualizerSettings) => void;
   onToggleOled: (enabled: boolean) => void;
   onToggleSnow: (enabled: boolean) => void;
   onChangeCrossfade: (seconds: number) => void;
   onChangeLiquidGlassConfig: (next: LiquidGlassConfig) => void;
+  onChangeAccent: (color: string) => void;
+  onChangeBgConfig: (next: CustomBackgroundConfig) => void;
+  onUploadWallpaper: (dataUrl: string) => void;
+  onRemoveWallpaper: () => void;
 }
 
 function fmtDb(v: number): string {
@@ -46,11 +55,18 @@ export function SettingsEqualizer({
   snowEnabled,
   crossfadeSeconds,
   liquidGlassConfig,
+  accentColor,
+  bgConfig,
+  bgPreviewUrl,
   onChange,
   onToggleOled,
   onToggleSnow,
   onChangeCrossfade,
   onChangeLiquidGlassConfig,
+  onChangeAccent,
+  onChangeBgConfig,
+  onUploadWallpaper,
+  onRemoveWallpaper,
 }: SettingsEqualizerProps) {
   const [presetName, setPresetName] = useState('');
 
@@ -320,6 +336,16 @@ export function SettingsEqualizer({
         oledEnabled={oledEnabled}
         config={liquidGlassConfig}
         onChange={onChangeLiquidGlassConfig}
+      />
+
+      <ThemeStudio
+        accentColor={accentColor}
+        bgConfig={bgConfig}
+        bgPreviewUrl={bgPreviewUrl}
+        onChangeAccent={onChangeAccent}
+        onChangeBgConfig={onChangeBgConfig}
+        onUploadWallpaper={onUploadWallpaper}
+        onRemoveWallpaper={onRemoveWallpaper}
       />
     </section>
   );
