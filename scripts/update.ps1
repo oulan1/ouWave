@@ -102,13 +102,13 @@ try {
       $mainProc = $procs | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
       if (-not $mainProc) { $mainProc = $procs | Select-Object -First 1 }
       if ($mainProc -and $mainProc.Path) {
-        Start-Process -FilePath $mainProc.Path -ArgumentList @("--new-tab", $browserMap[$name])
+        Start-Process -FilePath $mainProc.Path -ArgumentList $browserMap[$name]
         $opened = $true
         break
       }
     }
     if (-not $opened) {
-      Start-Process "chrome.exe" @("--new-tab", "chrome://extensions")
+      Start-Process "chrome.exe" "chrome://extensions"
     }
     try { Set-Clipboard -Value "chrome://extensions" } catch {}
   } catch {

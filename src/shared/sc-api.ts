@@ -3,9 +3,12 @@ import type { ResolvedTrackStream, ScTrack, ScTranscoding, ScUser, SessionInfo }
 
 const API_BASE = 'https://api-v2.soundcloud.com';
 
-export function upgradeArtworkUrl(url?: string | null, size = 't500x500'): string {
+export function upgradeArtworkUrl(url?: string | null, size = 't300x300'): string {
   if (!url) return '';
-  return url.replace('-large.', `-${size}.`).replace('-t50x50.', `-${size}.`);
+  // Use only official SoundCloud sizes (t500x500 / t300x300 / large) — t200x200 / t120x120 404 on older uploads!
+  const safeSize = size === 't200x200' || size === 't120x120' ? 't300x300' : size;
+  if (url.includes('default_avatar')) return url;
+  return url.replace('-large.', `-${safeSize}.`).replace('-t50x50.', `-${safeSize}.`);
 }
 
 function buildHeaders(session: SessionInfo): Record<string, string> {

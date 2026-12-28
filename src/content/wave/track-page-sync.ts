@@ -35,15 +35,17 @@ const TIME_LEAF_RE = /^\d{1,2}:\d{2}$/;
 
 const TRACK_SYNC_CSS = `
   .ouwave-wf-overlay {
-    position: absolute;
+    position: absolute !important;
     left: 0;
     top: 0;
     height: 100%;
-    background: linear-gradient(90deg, rgba(255, 85, 0, 0.16), rgba(255, 85, 0, 0.34));
-    border-right: 2px solid #ff5500;
-    box-shadow: 0 0 10px rgba(255, 85, 0, 0.72);
-    pointer-events: none;
-    z-index: 25;
+    display: block !important;
+    visibility: visible !important;
+    background: linear-gradient(90deg, rgba(255, 85, 0, 0.22), rgba(255, 85, 0, 0.42));
+    border-right: 2.5px solid #ff5500;
+    box-shadow: 0 0 12px rgba(255, 85, 0, 0.85);
+    pointer-events: none !important;
+    z-index: 9999 !important;
     transition: width 0.14s linear;
   }
   .ouwave-wf-overlay.playing {
@@ -238,20 +240,23 @@ export class TrackPageSync {
   }
 
   private findHeroElement(): { doc: Document; hero: HTMLElement } | null {
-    // 1. Same-origin webiIframe track page (pick the header section that actually contains the waveform canvas!)
+    // 1. Same-origin webiIframe track page — pick the header section with the widest visible waveform
     const webi = getWebiTrackDoc();
     if (webi) {
       const headers = webi.querySelectorAll<HTMLElement>('section[aria-label="Track header"]');
+      let bestSec: HTMLElement | null = null;
+      let bestScore = 0;
       for (const sec of headers) {
-        if (sec.querySelector('canvas') && sec.getBoundingClientRect().height > 100) {
-          return { doc: webi, hero: sec };
+        const sr = sec.getBoundingClientRect();
+        if (sr.height < 80 || sr.width < 200) continue;
+        const wf = this.findWaveformEl(sec);
+        const score = wf ? wf.target.getBoundingClientRect().width + 1000 : sr.height;
+        if (score > bestScore) {
+          bestScore = score;
+          bestSec = sec;
         }
       }
-      for (const sec of headers) {
-        if (sec.getBoundingClientRect().height > 100) {
-          return { doc: webi, hero: sec };
-        }
-      }
+      if (bestSec) return { doc: webi, hero: bestSec };
       const main = webi.querySelector<HTMLElement>('main#main, main');
       if (main) return { doc: webi, hero: main };
     }
@@ -293,21 +298,44 @@ export class TrackPageSync {
   }
 
   private findWaveformEl(hero: HTMLElement): { container: HTMLElement; target: HTMLElement } | null {
-    let best: HTMLCanvasElement | null = null;
+    // 1. Widest visible <canvas> waveform
+    let bestCanvas: HTMLCanvasElement | null = null;
     let bestW = 0;
     for (const c of hero.querySelectorAll('canvas')) {
       const rect = c.getBoundingClientRect();
-      if (rect.width >= 180 && rect.height >= 24 && rect.width > bestW) {
-        best = c;
+      if (rect.width >= 160 && rect.height >= 20 && rect.width > bestW) {
+        bestCanvas = c;
         bestW = rect.width;
       }
     }
-    if (best && best.parentElement) {
-      return { container: best.parentElement, target: best };
+    if (bestCanvas && bestCanvas.parentElement) {
+      return { container: bestCanvas.parentElement, target: bestCanvas };
     }
 
-    const classic = hero.querySelector<HTMLElement>('.waveform__scene, .waveform');
-    if (classic) return { container: classic, target: classic };
+    // 2. Widest visible <svg> waveform (new webi layouts may draw bars via SVG!)
+    let bestSvg: HTMLElement | null = null;
+    let bestSvgW = 0;
+    for (const s of hero.querySelectorAll('svg')) {
+      const rect = s.getBoundingClientRect();
+      if (rect.width >= 200 && rect.height >= 28 && rect.height <= 220 && rect.width > bestSvgW) {
+        bestSvg = s as unknown as HTMLElement;
+        bestSvgW = rect.width;
+      }
+    }
+    if (bestSvg && bestSvg.parentElement) {
+      return { container: bestSvg.parentElement, target: bestSvg };
+    }
+
+    // 3. Classic SC selectors or ARIA waveform slider
+    const fallback = hero.querySelector<HTMLElement>(
+      '.waveform__scene, .waveform, [aria-label*="waveform" i], [role="slider"][aria-valuemax]',
+    );
+    if (fallback) {
+      const rect = fallback.getBoundingClientRect();
+      if (rect.width >= 160 && rect.height >= 20) {
+        return { container: fallback, target: fallback };
+      }
+    }
 
     return null;
   }

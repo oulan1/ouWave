@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -363,10 +364,9 @@ namespace OuWaveUpdater
                         string tag = root.ContainsKey("tag_name") ? Convert.ToString(root["tag_name"]) : null;
                         string foundZip = null;
 
-                        if (root.ContainsKey("assets") && root["assets"] is object[])
+                        if (root.ContainsKey("assets") && root["assets"] is IEnumerable)
                         {
-                            object[] assets = (object[])root["assets"];
-                            foreach (object item in assets)
+                            foreach (object item in (IEnumerable)root["assets"])
                             {
                                 Dictionary<string, object> a = item as Dictionary<string, object>;
                                 if (a == null) continue;
@@ -550,12 +550,12 @@ namespace OuWaveUpdater
 
         private void BtnOpenExt_Click(object sender, EventArgs e)
         {
-            bool opened = OpenBrowserExtensionsPage();
             try { Clipboard.SetText("chrome://extensions"); } catch { }
+            bool opened = OpenBrowserExtensionsPage();
             lblStatus.ForeColor = opened ? GreenOk : TextSecondary;
             lblStatus.Text = opened
-                ? "Открыл страницу расширений (ссылка также в буфере)."
-                : "Ссылка chrome://extensions скопирована — вставьте в адресную строку.";
+                ? "chrome://extensions отправлен браузеру (и скопирован — Ctrl+V в новой вкладке)."
+                : "Ссылка chrome://extensions скопирована — вставьте в адресную строку (Ctrl+T, Ctrl+V, Enter).";
         }
 
         private void BtnCopyExt_Click(object sender, EventArgs e)
@@ -603,7 +603,7 @@ namespace OuWaveUpdater
                         Process.Start(new ProcessStartInfo
                         {
                             FileName = exePath,
-                            Arguments = "--new-tab " + b[1],
+                            Arguments = b[1],
                             UseShellExecute = false
                         });
                         if (target != null && target.MainWindowHandle != IntPtr.Zero)

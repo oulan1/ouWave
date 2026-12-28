@@ -976,7 +976,10 @@ class OuWaveContentApp {
           title: stream.track.title,
           artist: stream.track.user?.username ?? '',
           artistId: stream.track.user_id,
-          artworkUrl: upgradeArtworkUrl(stream.track.artwork_url, 't200x200'),
+          artworkUrl: upgradeArtworkUrl(
+            stream.track.artwork_url || stream.track.user?.avatar_url,
+            't300x300',
+          ),
           permalinkUrl: stream.track.permalink_url,
           artistUrl: stream.track.user?.permalink_url ?? '',
           duration: stream.track.duration,
@@ -1000,7 +1003,9 @@ class OuWaveContentApp {
 
     this.renderWave();
     void this.loadWaveLyrics(stream.track);
-    void extractArtworkPalette(upgradeArtworkUrl(stream.track.artwork_url, 't200x200')).then((pal) => {
+    void extractArtworkPalette(
+      upgradeArtworkUrl(stream.track.artwork_url || stream.track.user?.avatar_url, 't300x300'),
+    ).then((pal) => {
       if (this.currentTrack?.id === stream.track.id) {
         this.currentPalette = pal;
         this.renderWave();
@@ -1568,7 +1573,11 @@ class OuWaveContentApp {
     const title = usePage ? pageMeta!.title : bottomMeta?.title || pageMeta?.title || '';
     const artist = usePage ? pageMeta!.artist : bottomMeta?.artist || pageMeta?.artist || '';
     const knownKey = `${artist.trim().toLowerCase()}|${title.trim().toLowerCase()}`;
-    const knownArt = upgradeArtworkUrl(this.knownTracksByKey.get(knownKey)?.artwork_url, 't200x200');
+    const knownTrackObj = this.knownTracksByKey.get(knownKey);
+    const knownArt = upgradeArtworkUrl(
+      knownTrackObj?.artwork_url || knownTrackObj?.user?.avatar_url,
+      't300x300',
+    );
     const artworkUrl =
       (usePage ? readTrackPageArtwork() : '') ||
       bottomMeta?.artworkUrl ||

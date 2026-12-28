@@ -240,10 +240,18 @@ export function WaveBanner(props: WaveBannerProps) {
   const progressPct = props.duration > 0 ? Math.min(100, (props.currentTime / props.duration) * 100) : 0;
   const bufferPct = props.duration > 0 ? Math.min(100, (props.buffered / props.duration) * 100) : 0;
 
-  const artwork = upgradeArtworkUrl(
-    props.track?.artwork_url || props.track?.user?.avatar_url,
-    't200x200',
-  );
+  const [artFallbackIdx, setArtFallbackIdx] = useState(0);
+  const artCandidates = [
+    upgradeArtworkUrl(props.track?.artwork_url, 't300x300'),
+    props.track?.artwork_url ?? '',
+    upgradeArtworkUrl(props.track?.user?.avatar_url, 't300x300'),
+    props.track?.user?.avatar_url ?? '',
+  ].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx);
+  const artwork = artCandidates[artFallbackIdx] ?? '';
+
+  useEffect(() => {
+    setArtFallbackIdx(0);
+  }, [props.track?.id]);
 
   const visibleGenres = genreQuery.trim()
     ? SC_GENRES.filter((g) => g.toLowerCase().includes(genreQuery.trim().toLowerCase()))
@@ -345,7 +353,12 @@ export function WaveBanner(props: WaveBannerProps) {
 
             <div class="ow-art">
               {artwork ? (
-                <img src={artwork} alt="" loading="eager" />
+                <img
+                  src={artwork}
+                  alt=""
+                  loading="eager"
+                  onError={() => setArtFallbackIdx((i) => i + 1)}
+                />
               ) : (
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="#ff5500" opacity="0.8">
                   <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />

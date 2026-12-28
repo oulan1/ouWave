@@ -400,12 +400,24 @@ export class BottomPlayerSync {
     // Wave sibling badge (leaves SoundCloud's native React badge 100% untouched!)
     const badge = this.ensureWaveBadge(root);
     if (badge) {
-      const art = upgradeArtworkUrl(
+      const primaryArt = upgradeArtworkUrl(
         state.track.artwork_url || state.track.user?.avatar_url,
-        't120x120',
+        't300x300',
       );
+      const fallbackArt = state.track.artwork_url || state.track.user?.avatar_url || '';
       const img = badge.querySelector<HTMLImageElement>('.ouwave-badge-art');
-      if (img && img.src !== art) img.src = art;
+      if (img && img.dataset.owTrackId !== String(state.track.id)) {
+        img.dataset.owTrackId = String(state.track.id);
+        img.dataset.owFallback = fallbackArt;
+        img.onerror = () => {
+          const fb = img.dataset.owFallback || '';
+          if (fb && img.src !== fb) {
+            img.dataset.owFallback = '';
+            img.src = fb;
+          }
+        };
+        img.src = primaryArt || fallbackArt;
+      }
 
       const artistEl = badge.querySelector<HTMLAnchorElement>('.ouwave-badge-artist');
       if (artistEl) {
