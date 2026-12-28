@@ -59,18 +59,23 @@ import {
   type SessionInfo,
   type WaveFilters,
 } from '../shared/types';
+import { fetchLrclibLyrics, type ParsedLyrics } from '../shared/lyrics';
 import { DomOptimizer } from './dom-optimizer';
 import { SettingsEqualizer } from './eq/SettingsEqualizer';
 import eqCss from './eq/eq.css';
+import { KaraokeOverlay } from './lyrics/KaraokeOverlay';
+import karaokeCss from './lyrics/karaoke.css';
 import { observeSiteTheme, type SiteTheme } from './theme';
 import { WaveAudioPlayer } from './wave/audio-engine';
 import { BottomPlayerSync } from './wave/bottom-player-sync';
 import { DEFAULT_SC_PALETTE, extractArtworkPalette, type WavePalette } from './wave/palette';
+import { TrackPageSync, readTrackPageMeta } from './wave/track-page-sync';
 import { WaveBanner } from './wave/WaveBanner';
 import waveCss from './wave/wave.css';
 
 const WAVE_HOST_ID = 'ouwave-wave-host';
 const EQ_HOST_ID = 'ouwave-eq-host';
+const KARAOKE_HOST_ID = 'ouwave-karaoke-host';
 
 function isWaveRoute(pathname: string): boolean {
   const clean = pathname.replace(/\/+$/, '') || '/';
@@ -117,6 +122,27 @@ class OuWaveContentApp {
   private waveMountRoot: HTMLElement | null = null;
   private eqHost: HTMLElement | null = null;
   private eqMountRoot: HTMLElement | null = null;
+  private karaokeHost: HTMLElement | null = null;
+  private karaokeMountRoot: HTMLElement | null = null;
+
+  // Karaoke / Lyrics state
+  private karaokeOpen = false;
+  private waveLyrics: ParsedLyrics | null = null;
+  private waveLyricsTrackId: number | null = null;
+  private pageLyrics: ParsedLyrics | null = null;
+  private pageLyricsKey = '';
+  private karaokeTarget: {
+    title: string;
+    artist: string;
+    artworkUrl: string;
+    accentColor: string;
+    lyrics: ParsedLyrics | null;
+    loading: boolean;
+    source: 'wave' | 'native';
+  } | null = null;
+  private nativeKaraokeTime = 0;
+  private nativeTimeTimer: number | null = null;
+  private trackPageSync: TrackPageSync;
 
   // Wave playback state
   private queue: ScTrack[] = [];
@@ -165,6 +191,13 @@ class OuWaveContentApp {
         p.setMuted(!p.isMuted());
         this.renderWave();
       },
+      onInteraction: (label) => this.triggerBottomSyncFeedback(label),
+    });
+    this.trackPageSync = new TrackPageSync({
+      onTogglePlay: () => void this.handleTogglePlay(),
+      onSeek: (sec) => this.player?.seekTo(sec),
+      onToggleLike: () => void this.handleToggleLike(),
+      onOpenLyrics: () => void this.openLyricsFromContext(),
       onInteraction: (label) => this.triggerBottomSyncFeedback(label),
     });
   }
@@ -329,9 +362,10 @@ class OuWaveContentApp {
         this.renderEq();
         break;
       case 'NATIVE_PLAYING':
-        // Mutual pause: SC native player started -> softly pause My Wave and release bottom player
+        // Mutual pause: SC native player started -> softly pause My Wave and release bottom player/track hero
         this.waveOwnsBottomBar = false;
         this.bottomSync.release();
+        this.trackPageSync.release();
         if (this.playing) {
           this.player?.pause();
         }
@@ -646,6 +680,7 @@ class OuWaveContentApp {
     if (this.recentPlayed.length > 20) this.recentPlayed.shift();
 
     this.renderWave();
+    void this.loadWaveLyrics(stream.track);
     void extractArtworkPalette(upgradeArtworkUrl(stream.track.artwork_url, 't200x200')).then((pal) => {
       if (this.currentTrack?.id === stream.track.id) {
         this.currentPalette = pal;
@@ -938,6 +973,196 @@ class OuWaveContentApp {
     }
   }
 
+  private async loadWaveLyrics(track: ScTrack): Promise<void> {
+    this.waveLyricsTrackId = track.id;
+    this.waveLyrics = null;
+    this.renderWave();
+
+    const found = await fetchLrclibLyrics(
+      track.title,
+      track.user?.username,
+      track.duration > 0 ? track.duration / 1000 : undefined,
+    );
+    if (this.waveLyricsTrackId !== track.id) return;
+    this.waveLyrics = found;
+    if (this.karaokeOpen && this.karaokeTarget?.source === 'wave') {
+      this.karaokeTarget = {
+        ...this.karaokeTarget,
+        title: track.title,
+        artist: track.user?.username ?? '',
+        artworkUrl: upgradeArtworkUrl(track.artwork_url || track.user?.avatar_url, 't200x200'),
+        accentColor: this.currentPalette.primary,
+        lyrics: found,
+        loading: false,
+      };
+      this.renderKaraoke();
+    }
+    this.renderWave();
+  }
+
+  private async probeTrackPageLyrics(): Promise<void> {
+    // Skip when viewing the currently playing Wave track (waveLyrics handles it)
+    if (this.waveOwnsBottomBar && this.trackPageSync.isViewingTrack(this.currentTrack)) {
+      this.trackPageSync.syncTrackPageLyricsButton(Boolean(this.waveLyrics));
+      return;
+    }
+
+    const meta = readTrackPageMeta();
+    if (!meta) {
+      this.pageLyricsKey = '';
+      this.pageLyrics = null;
+      this.trackPageSync.syncTrackPageLyricsButton(false);
+      return;
+    }
+
+    const key = `${location.pathname}|${meta.artist}|${meta.title}`;
+    if (key === this.pageLyricsKey) {
+      this.trackPageSync.syncTrackPageLyricsButton(Boolean(this.pageLyrics));
+      return;
+    }
+
+    this.pageLyricsKey = key;
+    this.pageLyrics = null;
+    this.trackPageSync.syncTrackPageLyricsButton(false);
+
+    const found = await fetchLrclibLyrics(meta.title, meta.artist);
+    if (this.pageLyricsKey !== key) return;
+    this.pageLyrics = found;
+    this.trackPageSync.syncTrackPageLyricsButton(Boolean(found));
+  }
+
+  private findNativeAudio(): HTMLAudioElement | null {
+    return (
+      document.querySelector<HTMLAudioElement>('audio:not([data-ouwave-player="true"])') ?? null
+    );
+  }
+
+  private stopNativeKaraokeTimer(): void {
+    if (this.nativeTimeTimer !== null) {
+      clearInterval(this.nativeTimeTimer);
+      this.nativeTimeTimer = null;
+    }
+  }
+
+  private async openLyricsFromContext(): Promise<void> {
+    this.stopNativeKaraokeTimer();
+
+    if (this.waveOwnsBottomBar && this.currentTrack) {
+      this.karaokeTarget = {
+        title: this.currentTrack.title,
+        artist: this.currentTrack.user?.username ?? '',
+        artworkUrl: upgradeArtworkUrl(
+          this.currentTrack.artwork_url || this.currentTrack.user?.avatar_url,
+          't200x200',
+        ),
+        accentColor: this.currentPalette.primary,
+        lyrics: this.waveLyrics,
+        loading: !this.waveLyrics && this.waveLyricsTrackId === this.currentTrack.id,
+        source: 'wave',
+      };
+      this.karaokeOpen = true;
+      this.mountKaraoke();
+      this.renderKaraoke();
+      if (!this.waveLyrics) {
+        await this.loadWaveLyrics(this.currentTrack);
+      }
+      return;
+    }
+
+    const meta = readTrackPageMeta();
+    const title = meta?.title ?? '';
+    const artist = meta?.artist ?? '';
+    if (!title) return;
+
+    this.karaokeTarget = {
+      title,
+      artist,
+      artworkUrl: '',
+      accentColor: '#ff5500',
+      lyrics: this.pageLyrics,
+      loading: !this.pageLyrics,
+      source: 'native',
+    };
+    this.karaokeOpen = true;
+    this.nativeKaraokeTime = this.findNativeAudio()?.currentTime ?? 0;
+    this.mountKaraoke();
+    this.renderKaraoke();
+
+    this.nativeTimeTimer = window.setInterval(() => {
+      if (!this.karaokeOpen || this.karaokeTarget?.source !== 'native') {
+        this.stopNativeKaraokeTimer();
+        return;
+      }
+      const el = this.findNativeAudio();
+      if (el) {
+        this.nativeKaraokeTime = el.currentTime || 0;
+        this.renderKaraoke();
+      }
+    }, 150);
+
+    if (!this.pageLyrics) {
+      const found = await fetchLrclibLyrics(title, artist);
+      this.pageLyrics = found;
+      if (this.karaokeTarget?.source === 'native') {
+        this.karaokeTarget = { ...this.karaokeTarget, lyrics: found, loading: false };
+        this.renderKaraoke();
+      }
+    }
+  }
+
+  private mountKaraoke(): void {
+    if (!this.karaokeHost) {
+      const host = document.createElement('div');
+      host.id = KARAOKE_HOST_ID;
+      const shadow = host.attachShadow({ mode: 'open' });
+      const style = document.createElement('style');
+      style.textContent = karaokeCss;
+      shadow.appendChild(style);
+      const mount = document.createElement('div');
+      shadow.appendChild(mount);
+      this.karaokeHost = host;
+      this.karaokeMountRoot = mount;
+    }
+    this.applyHostFont(this.karaokeHost);
+    if (!this.karaokeHost.isConnected) {
+      (document.body ?? document.documentElement).appendChild(this.karaokeHost);
+    }
+  }
+
+  private renderKaraoke(): void {
+    if (!this.karaokeMountRoot || !this.karaokeHost?.isConnected) return;
+    const t = this.karaokeTarget;
+    render(
+      <KaraokeOverlay
+        theme={this.theme}
+        open={this.karaokeOpen && Boolean(t)}
+        title={t?.title ?? ''}
+        artist={t?.artist ?? ''}
+        artworkUrl={t?.artworkUrl ?? ''}
+        accentColor={t?.accentColor ?? '#ff5500'}
+        lyrics={t?.lyrics ?? null}
+        loading={t?.loading ?? false}
+        currentTime={t?.source === 'wave' ? this.currentTime : this.nativeKaraokeTime}
+        onSeek={(sec) => {
+          if (t?.source === 'wave') {
+            this.player?.seekTo(sec);
+          } else {
+            const el = this.findNativeAudio();
+            if (el) el.currentTime = sec;
+            this.nativeKaraokeTime = sec;
+            this.renderKaraoke();
+          }
+        }}
+        onClose={() => {
+          this.karaokeOpen = false;
+          this.stopNativeKaraokeTimer();
+          this.renderKaraoke();
+        }}
+      />,
+      this.karaokeMountRoot,
+    );
+  }
+
   private syncMounts(): void {
     const path = location.pathname;
     if (isWaveRoute(path)) {
@@ -951,9 +1176,13 @@ class OuWaveContentApp {
     } else {
       this.unmountEq();
     }
+
+    this.syncBottomBar();
+    void this.probeTrackPageLyrics();
   }
 
   private syncBottomBar(): void {
+    const owns = this.waveOwnsBottomBar && Boolean(this.currentTrack);
     this.bottomSync.sync(
       {
         track: this.currentTrack,
@@ -964,12 +1193,28 @@ class OuWaveContentApp {
         volume: this.player?.getVolume() ?? 0.85,
         muted: this.player?.isMuted() ?? false,
       },
-      this.waveOwnsBottomBar && Boolean(this.currentTrack),
+      owns,
     );
+    this.trackPageSync.syncTrackHero({
+      track: this.currentTrack,
+      active: owns,
+      playing: this.playing,
+      liked: this.currentLiked,
+      currentTime: this.currentTime,
+      duration: this.duration,
+    });
+    const showBottomLyrics = owns ? Boolean(this.waveLyrics) : Boolean(this.pageLyrics);
+    this.trackPageSync.syncBottomLyricsButton(showBottomLyrics);
+    if (owns && this.trackPageSync.isViewingTrack(this.currentTrack)) {
+      this.trackPageSync.syncTrackPageLyricsButton(Boolean(this.waveLyrics));
+    }
   }
 
   private renderWave(): void {
     this.syncBottomBar();
+    if (this.karaokeOpen && this.karaokeTarget?.source === 'wave') {
+      this.renderKaraoke();
+    }
     if (!this.waveMountRoot || !this.waveHost?.isConnected) return;
     render(
       <WaveBanner
@@ -988,6 +1233,7 @@ class OuWaveContentApp {
         palette={this.currentPalette}
         statusMessage={this.statusMessage}
         syncPulse={this.syncPulse}
+        hasLyrics={Boolean(this.waveLyrics)}
         getAudioBands={() =>
           this.player?.getAudioBands() ?? { bass: 0, mid: 0, treble: 0, beat: 0 }
         }
@@ -1006,6 +1252,7 @@ class OuWaveContentApp {
         }}
         onToggleLike={() => void this.handleToggleLike()}
         onDislike={() => void this.handleDislike()}
+        onOpenLyrics={() => void this.openLyricsFromContext()}
         onChangeFilters={(f) => void this.handleChangeFilters(f)}
       />,
       this.waveMountRoot,

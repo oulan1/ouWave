@@ -116,6 +116,8 @@ export const UI_DICTIONARY: Record<string, string> = {
 
   // Comments
   'Write a comment': 'Написать комментарий',
+  'Write a comment...': 'Написать комментарий…',
+  'Write a comment…': 'Написать комментарий…',
   'Write a reply': 'Написать ответ',
   'Post a comment': 'Оставить комментарий',
   Submit: 'Отправить',

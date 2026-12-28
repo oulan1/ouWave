@@ -422,11 +422,23 @@ export async function getWaveDashboardData(): Promise<WaveDashboardData> {
 
   const cleanGenres = genres.filter((g) => isDisplayableGenre(g.key));
 
+  // Deduplicate artists with identical nicknames (e.g., main + reupload accounts): keep single entry with highest |weight|
+  const dedupedArtistsMap = new Map<string, WeightRecord>();
+  for (const a of artists) {
+    const normName = (a.label || a.key).trim().toLowerCase();
+    if (!normName) continue;
+    const prev = dedupedArtistsMap.get(normName);
+    if (!prev || Math.abs(a.weight) > Math.abs(prev.weight)) {
+      dedupedArtistsMap.set(normName, a);
+    }
+  }
+  const uniqueArtists = [...dedupedArtistsMap.values()];
+
   return {
     genresTop: cleanGenres.filter((g) => g.weight > 0).sort(sortDesc).slice(0, 10),
     genresBottom: cleanGenres.filter((g) => g.weight < 0).sort(sortAsc).slice(0, 10),
-    artistsTop: artists.filter((a) => a.weight > 0).sort(sortDesc).slice(0, 10),
-    artistsBottom: artists.filter((a) => a.weight < 0).sort(sortAsc).slice(0, 10),
+    artistsTop: uniqueArtists.filter((a) => a.weight > 0).sort(sortDesc).slice(0, 10),
+    artistsBottom: uniqueArtists.filter((a) => a.weight < 0).sort(sortAsc).slice(0, 10),
     mutedArtists: muted.filter((m) => m.muted).sort((a, b) => (b.mutedAt ?? 0) - (a.mutedAt ?? 0)),
     bannedTracks: banned.sort((a, b) => b.bannedAt - a.bannedAt),
   };

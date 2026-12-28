@@ -27,6 +27,7 @@ export interface WaveBannerProps {
   palette: WavePalette;
   statusMessage: string | null;
   syncPulse?: boolean;
+  hasLyrics?: boolean;
   getAudioBands: () => { bass: number; mid: number; treble: number; beat: number };
   onTogglePlay: () => void;
   onPrev: () => void;
@@ -36,6 +37,7 @@ export interface WaveBannerProps {
   onToggleMute: () => void;
   onToggleLike: () => void;
   onDislike: () => void;
+  onOpenLyrics?: () => void;
   onChangeFilters: (next: WaveFilters) => void;
 }
 
@@ -428,6 +430,21 @@ export function WaveBanner(props: WaveBannerProps) {
                 <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17" />
               </svg>
             </button>
+
+            {props.hasLyrics && props.onOpenLyrics && (
+              <button
+                type="button"
+                class="ow-icon-btn active"
+                title="Текст песни / Караоке (LRCLIB)"
+                aria-label="Текст песни"
+                onClick={props.onOpenLyrics}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 6h16M4 11h12M4 16h8" />
+                  <circle cx="18" cy="16" r="2.2" fill="currentColor" stroke="none" />
+                </svg>
+              </button>
+            )}
 
             <button
               type="button"

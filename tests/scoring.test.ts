@@ -1,6 +1,8 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it, beforeEach } from 'vitest';
 import {
+  addWeight,
+  getWaveDashboardData,
   recordArtistDislike,
   resetAllWaveData,
   resetDbConnectionForTests,
@@ -94,5 +96,14 @@ describe('scoring engine', () => {
     const d3 = await recordArtistDislike(777, 'Test Artist', 3);
     expect(d3.dislikes).toBe(3);
     expect(d3.muted).toBe(true);
+  });
+
+  it('deduplicates artists sharing the same nickname in dashboard data', async () => {
+    await addWeight('weights_artists', '101', '2kizz', 4.5);
+    await addWeight('weights_artists', '202', '2Kizz', 1.2);
+    const dash = await getWaveDashboardData();
+    const matches = dash.artistsTop.filter((a) => a.label.toLowerCase() === '2kizz');
+    expect(matches).toHaveLength(1);
+    expect(matches[0].weight).toBe(4.5);
   });
 });

@@ -64,8 +64,17 @@ const SUFFIX_MAP: Record<string, string> = {
 };
 
 export function translateDynamicString(input: string): string | null {
-  const trimmed = input.trim();
-  if (!trimmed) return null;
+  const rawTrimmed = input.trim();
+  if (!rawTrimmed) return null;
+
+  // Handle separator prefixes like "· 6 years ago" or "• 2 months ago"
+  const bulletMatch = rawTrimmed.match(/^([·•\-–]\s*)(.+)$/);
+  if (bulletMatch) {
+    const inner = translateDynamicString(bulletMatch[2]);
+    if (inner) return `${bulletMatch[1]}${inner}`;
+  }
+
+  const trimmed = rawTrimmed;
 
   if (/^just\s+now$/i.test(trimmed)) return 'только что';
   if (/^a\s+few\s+seconds\s+ago$/i.test(trimmed)) return 'несколько секунд назад';
