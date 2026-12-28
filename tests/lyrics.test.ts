@@ -38,6 +38,42 @@ describe('LRCLIB lyrics parser & karaoke sync', () => {
     expect(findActiveLyricIndex(parsed, 14.6)).toEqual({ lineIndex: 1, wordIndex: 1 });
   });
 
+  it('parses LRCLIB YAML lyricsfile with word-by-word sync and preserves hyphen spacing', () => {
+    const yaml = [
+      "version: '1.0'",
+      'lines:',
+      '- text: I am alive',
+      '  start_ms: 3640',
+      '  end_ms: 4342',
+      '  words:',
+      "  - text: 'I '",
+      '    start_ms: 3640',
+      "  - text: 'am '",
+      '    start_ms: 3784',
+      '  - text: alive',
+      '    start_ms: 4037',
+      '- text: куда-то ехать',
+      '  start_ms: 10233',
+      '  words:',
+      '  - text: куда-',
+      '    start_ms: 10233',
+      "  - text: 'то '",
+      '    start_ms: 10503',
+      '  - text: ехать',
+      '    start_ms: 10665',
+    ].join('\n');
+
+    const parsed = parseLyricsContent('[00:03.59] I am alive', null, {
+      lyricsfile: yaml,
+      hasWordSync: true,
+    });
+    expect(parsed?.mode).toBe('word');
+    expect(parsed?.lines).toHaveLength(2);
+    expect(parsed?.lines[1].words?.map((w) => w.text)).toEqual(['куда-', 'то ', 'ехать']);
+    expect(findActiveLyricIndex(parsed, 3.85)).toEqual({ lineIndex: 0, wordIndex: 1 });
+    expect(findActiveLyricIndex(parsed, 10.55)).toEqual({ lineIndex: 1, wordIndex: 1 });
+  });
+
   it('falls back to plain lyrics when synced lyrics are unavailable', () => {
     const parsed = parseLyricsContent(null, 'Line one\nLine two');
     expect(parsed?.mode).toBe('plain');

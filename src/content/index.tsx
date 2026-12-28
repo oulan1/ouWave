@@ -1361,7 +1361,7 @@ class OuWaveContentApp {
         return;
       }
       this.pollNativeTime();
-    }, 150);
+    }, 75);
 
     if (!cachedLyrics) {
       const audioDur = this.nativeKaraokeDuration;

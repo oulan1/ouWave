@@ -147,7 +147,7 @@ export function KaraokeOverlay(props: KaraokeOverlayProps) {
                         key={wIdx}
                         class={`kr-word ${wIdx < wordIndex ? 'sung' : wIdx === wordIndex ? 'current' : ''}`}
                       >
-                        {w.text}{' '}
+                        {w.text}
                       </span>
                     ))
                   ) : (

@@ -83,14 +83,143 @@ function toSeconds(minStr: string, secStr: string, fracStr?: string): number {
   return m * 60 + s + frac;
 }
 
+/** Unquotes a YAML single- or double-quoted scalar cleanly (preserving trailing spaces!). */
+function unquoteYaml(raw: string): string {
+  const s = raw.trim();
+  if (s.startsWith("'") && s.endsWith("'") && s.length >= 2) {
+    return s.slice(1, -1).replace(/''/g, "'");
+  }
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    try {
+      return JSON.parse(s) as string;
+    } catch {
+      return s.slice(1, -1);
+    }
+  }
+  return s;
+}
+
 /**
- * Parses LRC (line-synced), enhanced LRC (word-synced with <mm:ss.xx>word tags), or plain lyrics.
+ * Parses LRCLIB's native `.lyricsfile.yaml` word-by-word sync format (zero external dependencies).
+ * Example:
+ * lines:
+ * - text: I am alive
+ *   start_ms: 3640
+ *   words:
+ *   - text: 'I '
+ *     start_ms: 3640
+ */
+export function parseLyricsfileYaml(
+  yaml?: string | null,
+  meta?: { trackName?: string; artistName?: string; duration?: number; instrumental?: boolean },
+): ParsedLyrics | null {
+  if (!yaml || !yaml.trim()) return null;
+  const rows = yaml.split(/\r?\n/);
+  const lines: LyricLine[] = [];
+
+  let inLines = false;
+  let inWords = false;
+  let currentLine: LyricLine | null = null;
+  let currentWord: { text: string; time: number | null } | null = null;
+  let hasWordSync = false;
+
+  const commitWord = () => {
+    if (currentLine && currentWord && currentWord.time !== null) {
+      if (!currentLine.words) currentLine.words = [];
+      currentLine.words.push({ text: currentWord.text, time: currentWord.time });
+    }
+    currentWord = null;
+  };
+
+  const commitLine = () => {
+    commitWord();
+    if (currentLine) {
+      if (currentLine.words && currentLine.words.length >= 2) hasWordSync = true;
+      lines.push(currentLine);
+    }
+    currentLine = null;
+  };
+
+  for (const row of rows) {
+    if (!inLines) {
+      if (/^lines:\s*$/.test(row.trim())) inLines = true;
+      continue;
+    }
+    if (!row.trim()) continue;
+    // New top-level key ends lines section
+    if (/^[a-zA-Z_][\w-]*:/.test(row)) break;
+
+    const lineStart = row.match(/^- text:\s*(.*)$/);
+    if (lineStart) {
+      commitLine();
+      inWords = false;
+      currentLine = { time: 0, text: unquoteYaml(lineStart[1]) };
+      continue;
+    }
+    if (!currentLine) continue;
+
+    const wordStart = row.match(/^\s{2,}-\s+text:\s*(.*)$/);
+    if (inWords && wordStart) {
+      commitWord();
+      currentWord = { text: unquoteYaml(wordStart[1]), time: null };
+      continue;
+    }
+
+    const startMsMatch = row.match(/^(\s*)start_ms:\s*(\d+)/);
+    if (startMsMatch) {
+      const sec = Number.parseInt(startMsMatch[2], 10) / 1000;
+      if (inWords && currentWord && startMsMatch[1].length >= 4) {
+        currentWord.time = sec;
+      } else {
+        currentLine.time = sec;
+      }
+      continue;
+    }
+
+    if (/^\s{2}words:\s*$/.test(row)) {
+      inWords = true;
+      continue;
+    }
+  }
+
+  commitLine();
+
+  if (lines.length === 0) return null;
+  lines.sort((a, b) => a.time - b.time);
+
+  return {
+    mode: hasWordSync ? 'word' : 'line',
+    lines,
+    trackName: meta?.trackName ?? '',
+    artistName: meta?.artistName ?? '',
+    duration: meta?.duration,
+    instrumental: Boolean(meta?.instrumental),
+  };
+}
+
+/**
+ * Parses LRCLIB `.lyricsfile.yaml` (word-synced!), LRC (line-synced), enhanced LRC, or plain lyrics.
  */
 export function parseLyricsContent(
   syncedLyrics?: string | null,
   plainLyrics?: string | null,
-  meta?: { trackName?: string; artistName?: string; duration?: number; instrumental?: boolean },
+  meta?: {
+    trackName?: string;
+    artistName?: string;
+    duration?: number;
+    instrumental?: boolean;
+    lyricsfile?: string | null;
+    hasWordSync?: boolean;
+  },
 ): ParsedLyrics | null {
+  // 1. Prefer LRCLIB's native word-by-word YAML lyricsfile when present!
+  if (meta?.lyricsfile) {
+    const parsedYaml = parseLyricsfileYaml(meta.lyricsfile, meta);
+    if (parsedYaml && (parsedYaml.mode === 'word' || !syncedLyrics?.trim())) {
+      return parsedYaml;
+    }
+  }
+
   const base = {
     trackName: meta?.trackName ?? '',
     artistName: meta?.artistName ?? '',
@@ -123,10 +252,14 @@ export function parseLyricsContent(
 
       if (words.length >= 2) {
         hasWordSync = true;
+        // Preserve spacing cleanly by appending a space between ELRC word tokens
+        const spaced = words.map((w, idx) =>
+          idx < words.length - 1 && !/\s$/.test(w.text) ? { ...w, text: `${w.text} ` } : w,
+        );
         lines.push({
           time: lineTime,
-          text: words.map((w) => w.text).join(' ').replace(/\s+/g, ' ').trim(),
-          words,
+          text: spaced.map((w) => w.text).join('').replace(/\s+/g, ' ').trim(),
+          words: spaced,
         });
       } else {
         const cleanText = rest.replace(/<\d{1,2}:\d{2}(?:[.:]\d{1,3})?>/g, '').trim();
@@ -200,6 +333,8 @@ interface LrclibTrackResponse {
   artistName?: string;
   duration?: number;
   instrumental?: boolean;
+  hasWordSync?: boolean;
+  lyricsfile?: string | null;
   plainLyrics?: string | null;
   syncedLyrics?: string | null;
 }
@@ -223,17 +358,19 @@ function pickBestSearchMatch(
   items: LrclibTrackResponse[],
   durationSec?: number,
 ): LrclibTrackResponse | null {
-  const usable = items.filter((it) => Boolean(it.syncedLyrics?.trim() || it.plainLyrics?.trim()));
+  const usable = items.filter((it) =>
+    Boolean(it.lyricsfile?.trim() || it.syncedLyrics?.trim() || it.plainLyrics?.trim()),
+  );
   if (usable.length === 0) return null;
 
   usable.sort((a, b) => {
-    const aSync = a.syncedLyrics?.trim() ? 2 : 0;
-    const bSync = b.syncedLyrics?.trim() ? 2 : 0;
+    const aScore = a.hasWordSync && a.lyricsfile ? 4 : a.syncedLyrics?.trim() ? 2 : 0;
+    const bScore = b.hasWordSync && b.lyricsfile ? 4 : b.syncedLyrics?.trim() ? 2 : 0;
     const aDurPenalty =
       durationSec && a.duration ? Math.min(3, Math.abs(a.duration - durationSec) / 8) : 0;
     const bDurPenalty =
       durationSec && b.duration ? Math.min(3, Math.abs(b.duration - durationSec) / 8) : 0;
-    return bSync - bDurPenalty - (aSync - aDurPenalty);
+    return bScore - bDurPenalty - (aScore - aDurPenalty);
   });
 
   return usable[0];
