@@ -36,7 +36,6 @@ import {
   fetchTracksByIds,
   fetchUserLikes,
   fetchUserTasteTracks,
-  recordTrackPlayHistoryRemote,
   resolveTrackById,
   resolveTrackStream,
   searchTracks,
@@ -129,7 +128,6 @@ class OuWaveContentApp {
   private theme: SiteTheme = 'dark';
   private eqSettings: EqualizerSettings = DEFAULT_EQ_SETTINGS;
   private tasteOnlyMode = false;
-  private historyReportedTrackId: number | null = null;
   private waveHistoryFull: { playedAt: number; track: ScTrack }[] = [];
   private historyHydrated = false;
   private nativeEqStatus: NativeEqStatus = 'idle';
@@ -426,16 +424,6 @@ class OuWaveContentApp {
           this.currentTime = s.currentTime;
           this.duration = s.duration;
           this.buffered = s.buffered;
-          // Report genuine My Wave listen (>= 8s) to SC personal play-history once per activation
-          if (
-            s.playing &&
-            s.currentTime >= 8 &&
-            this.currentTrack &&
-            this.historyReportedTrackId !== this.currentTrack.id
-          ) {
-            this.historyReportedTrackId = this.currentTrack.id;
-            void recordTrackPlayHistoryRemote(this.currentTrack.id, this.session);
-          }
           this.renderWave();
         },
         onEnded: () => {
@@ -970,7 +958,6 @@ class OuWaveContentApp {
     this.currentStream = stream;
     this.waveOwnsBottomBar = true;
     this.rewardedSeekOrReplay = false;
-    this.historyReportedTrackId = null;
     this.loading = true;
 
     // Immediately record the started track into local session history (dedup within 60s)

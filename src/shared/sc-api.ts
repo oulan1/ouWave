@@ -141,21 +141,11 @@ export async function fetchUserPlaylists(
   const primary = await fetchJson<{
     collection?: ({ playlist?: ScPlaylistLike } & ScPlaylistLike)[];
   }>(
-    `${API_BASE}/users/${userId}/playlists/liked_and_owned?limit=${Math.min(limit, 50)}`,
+    `${API_BASE}/users/${userId}/playlists?limit=${Math.min(limit, 50)}`,
     session,
     signal,
   );
-  let rows = primary?.collection ?? [];
-  if (rows.length === 0) {
-    const fallback = await fetchJson<{
-      collection?: ({ playlist?: ScPlaylistLike } & ScPlaylistLike)[];
-    }>(
-      `${API_BASE}/users/${userId}/playlists?limit=${Math.min(limit, 50)}`,
-      session,
-      signal,
-    );
-    rows = fallback?.collection ?? [];
-  }
+  const rows = primary?.collection ?? [];
   return rows
     .map((row) => (row.playlist ? row.playlist : row))
     .filter((p): p is ScPlaylistLike => Boolean(p && Array.isArray(p.tracks)));

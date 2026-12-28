@@ -250,6 +250,10 @@ export class TrackPageSync {
   }
 
   private findElapsedTimeEl(doc: Document, hero: HTMLElement): HTMLElement | null {
+    // 1. Verified exact webiIframe selector (from live DevTools!)
+    const ariaElapsed = hero.querySelector<HTMLElement>('[aria-label^="Elapsed time"]');
+    if (ariaElapsed) return ariaElapsed;
+
     const classic = hero.querySelector<HTMLElement>(
       '.waveform__timePassed, .waveformTime__passed',
     );
@@ -277,21 +281,16 @@ export class TrackPageSync {
   }
 
   private findWaveformEl(hero: HTMLElement): { container: HTMLElement; target: HTMLElement } | null {
-    // 1. Widest visible <canvas> waveform
-    let bestCanvas: HTMLCanvasElement | null = null;
-    let bestW = 0;
-    for (const c of hero.querySelectorAll('canvas')) {
-      const rect = c.getBoundingClientRect();
-      if (rect.width >= 160 && rect.height >= 20 && rect.width > bestW) {
-        bestCanvas = c;
-        bestW = rect.width;
+    // 1. Verified exact webiIframe native SVG waveform slider!
+    const ariaSlider = hero.querySelector<HTMLElement>('[role="slider"][aria-label="waveform"]');
+    if (ariaSlider) {
+      const rect = ariaSlider.getBoundingClientRect();
+      if (rect.width >= 160 && rect.height >= 20) {
+        return { container: ariaSlider, target: ariaSlider };
       }
     }
-    if (bestCanvas && bestCanvas.parentElement) {
-      return { container: bestCanvas.parentElement, target: bestCanvas };
-    }
 
-    // 2. Widest visible <svg> waveform (new webi layouts may draw bars via SVG!)
+    // 2. Widest visible <svg> waveform
     let bestSvg: HTMLElement | null = null;
     let bestSvgW = 0;
     for (const s of hero.querySelectorAll('svg')) {
@@ -305,9 +304,23 @@ export class TrackPageSync {
       return { container: bestSvg.parentElement, target: bestSvg };
     }
 
-    // 3. Classic SC selectors or ARIA waveform slider
+    // 3. Widest visible <canvas> waveform
+    let bestCanvas: HTMLCanvasElement | null = null;
+    let bestW = 0;
+    for (const c of hero.querySelectorAll('canvas')) {
+      const rect = c.getBoundingClientRect();
+      if (rect.width >= 160 && rect.height >= 20 && rect.width > bestW) {
+        bestCanvas = c;
+        bestW = rect.width;
+      }
+    }
+    if (bestCanvas && bestCanvas.parentElement) {
+      return { container: bestCanvas.parentElement, target: bestCanvas };
+    }
+
+    // 4. Classic SC selectors
     const fallback = hero.querySelector<HTMLElement>(
-      '.waveform__scene, .waveform, [aria-label*="waveform" i], [role="slider"][aria-valuemax]',
+      '.waveform__scene, .waveform, [role="slider"][aria-valuemax]',
     );
     if (fallback) {
       const rect = fallback.getBoundingClientRect();
@@ -403,15 +416,62 @@ export class TrackPageSync {
 
     const wf = this.findWaveformEl(hero);
     if (wf) {
-      const { container: waveform, target: canvasEl } = wf;
+      const { container: waveform, target: targetEl } = wf;
       if (this.attachedWaveform !== waveform) {
         this.attachedWaveform?.removeEventListener('click', this.onWaveformClickCapture, true);
         this.attachedWaveform?.querySelector('.ouwave-wf-overlay')?.remove();
         this.attachedWaveform = waveform;
         waveform.addEventListener('click', this.onWaveformClickCapture, true);
       }
-      this.attachedCanvas = canvasEl;
+      this.attachedCanvas = targetEl;
       waveform.querySelector('.ouwave-wf-overlay')?.remove();
+
+      // Drive SoundCloud's OWN native SVG clipPath bars & 1px hairline playhead directly!
+      const ratio =
+        this.duration > 0 ? Math.max(0, Math.min(1, params.currentTime / this.duration)) : 0;
+      const pct = ratio * 100;
+
+      const svg =
+        targetEl.tagName.toLowerCase() === 'svg'
+          ? (targetEl as unknown as SVGSVGElement)
+          : waveform.querySelector<SVGSVGElement>('svg');
+      if (svg) {
+        const vb = (svg.getAttribute('viewBox') ?? '').trim().split(/\s+/).map(Number);
+        const vbW = vb.length === 4 && vb[2] > 0 ? vb[2] : 784;
+        const splitX = vbW * ratio;
+        const playedRect = svg.querySelector<SVGRectElement>(
+          'clipPath[id^="waveform-progress-"][id$="-played"] rect',
+        );
+        const unplayedRect = svg.querySelector<SVGRectElement>(
+          'clipPath[id^="waveform-progress-"][id$="-unplayed"] rect',
+        );
+        if (playedRect) {
+          playedRect.setAttribute('x', '0');
+          playedRect.setAttribute('width', splitX.toFixed(2));
+        }
+        if (unplayedRect) {
+          unplayedRect.setAttribute('x', splitX.toFixed(2));
+          unplayedRect.setAttribute('width', Math.max(0, vbW - splitX).toFixed(2));
+        }
+      }
+
+      // Sync SC's native 1px vertical playhead hairline inside the waveform box
+      const wfBox = waveform.parentElement ?? hero;
+      for (const el of wfBox.querySelectorAll<HTMLElement>('div[role="presentation"]')) {
+        if (el.style.width === '1px' && el.style.height === '100%') {
+          el.style.left = `${pct.toFixed(4)}%`;
+        }
+      }
+
+      // Sync ARIA slider values & MUI slider overlay (if present)
+      if (targetEl.getAttribute('role') === 'slider') {
+        targetEl.setAttribute('aria-valuenow', String(Math.round(params.currentTime * 1000)));
+        targetEl.setAttribute('aria-valuetext', fmtTime(params.currentTime));
+      }
+      const muiTrack = wfBox.querySelector<HTMLElement>('.MuiSlider-track');
+      const muiThumb = wfBox.querySelector<HTMLElement>('.MuiSlider-thumb');
+      if (muiTrack) muiTrack.style.width = `${pct.toFixed(3)}%`;
+      if (muiThumb) muiThumb.style.left = `${pct.toFixed(3)}%`;
     }
   }
 

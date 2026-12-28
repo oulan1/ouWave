@@ -337,10 +337,77 @@ export class SessionCapture {
       return response;
     };
 
-    // Wrap XMLHttpRequest passively
+    // Wrap XMLHttpRequest passively + merge My Wave plays synchronously before SC reads response
     const origOpen = XMLHttpRequest.prototype.open;
     const origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
     const xhrUrls = new WeakMap<XMLHttpRequest, string>();
+    const playHistoryXhrs = new WeakSet<XMLHttpRequest>();
+    const mergedCache = new WeakMap<XMLHttpRequest, string>();
+
+    const textDesc = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'responseText');
+    const respDesc = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'response');
+
+    const getMergedForXhr = (xhr: XMLHttpRequest, raw: string): string => {
+      const cached = mergedCache.get(xhr);
+      if (cached !== undefined) return cached;
+      if (self.waveHistoryEntries.length === 0) return raw;
+      try {
+        const parsed = JSON.parse(raw);
+        const merged = JSON.stringify(
+          mergePlayHistoryPayload(parsed, self.waveHistoryEntries),
+        );
+        mergedCache.set(xhr, merged);
+        return merged;
+      } catch {
+        return raw;
+      }
+    };
+
+    if (textDesc?.get) {
+      const origTextGet = textDesc.get;
+      Object.defineProperty(XMLHttpRequest.prototype, 'responseText', {
+        configurable: true,
+        enumerable: textDesc.enumerable ?? true,
+        get() {
+          const raw = origTextGet.call(this);
+          if (
+            playHistoryXhrs.has(this) &&
+            this.readyState === 4 &&
+            this.status >= 200 &&
+            this.status < 300 &&
+            typeof raw === 'string'
+          ) {
+            return getMergedForXhr(this, raw);
+          }
+          return raw;
+        },
+      });
+    }
+
+    if (respDesc?.get) {
+      const origRespGet = respDesc.get;
+      Object.defineProperty(XMLHttpRequest.prototype, 'response', {
+        configurable: true,
+        enumerable: respDesc.enumerable ?? true,
+        get() {
+          const raw = origRespGet.call(this);
+          if (
+            playHistoryXhrs.has(this) &&
+            this.readyState === 4 &&
+            this.status >= 200 &&
+            this.status < 300
+          ) {
+            if (typeof raw === 'string') {
+              return getMergedForXhr(this, raw);
+            }
+            if (raw && typeof raw === 'object' && this.responseType === 'json') {
+              return mergePlayHistoryPayload(raw, self.waveHistoryEntries);
+            }
+          }
+          return raw;
+        },
+      });
+    }
 
     XMLHttpRequest.prototype.open = function patchedOpen(
       this: XMLHttpRequest,
@@ -375,33 +442,10 @@ export class SessionCapture {
         );
       } else if (
         method.toUpperCase() === 'GET' &&
-        self.waveHistoryEntries.length > 0 &&
         isFirstPagePlayHistoryUrl(urlStr)
       ) {
-        this.addEventListener(
-          'load',
-          () => {
-            if (this.status >= 200 && this.status < 300) {
-              try {
-                const parsed = JSON.parse(this.responseText);
-                const merged = JSON.stringify(
-                  mergePlayHistoryPayload(parsed, self.waveHistoryEntries),
-                );
-                Object.defineProperty(this, 'responseText', {
-                  configurable: true,
-                  get: () => merged,
-                });
-                Object.defineProperty(this, 'response', {
-                  configurable: true,
-                  get: () => (this.responseType === 'json' ? JSON.parse(merged) : merged),
-                });
-              } catch {
-                // Leave native response untouched
-              }
-            }
-          },
-          { once: true },
-        );
+        playHistoryXhrs.add(this);
+        mergedCache.delete(this);
       }
 
       origOpen.call(this, method, url, async ?? true, username ?? null, password ?? null);
