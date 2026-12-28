@@ -1,3 +1,4 @@
+import { captureArtworkToCache } from '../../shared/artwork-cache';
 import { findExternalArtwork } from '../../shared/artwork-fallback';
 import type { ScTrack } from '../../shared/types';
 
@@ -489,6 +490,10 @@ export class BottomPlayerSync {
         img.onload = () => {
           if (img.dataset.owTrackId === trackIdStr) {
             img.style.display = 'block';
+            const loadedUrl = img.currentSrc || img.src;
+            if (loadedUrl && !loadedUrl.startsWith('data:')) {
+              void captureArtworkToCache(trackObj.id, img, loadedUrl);
+            }
           }
         };
         const tryExternalCover = () => {

@@ -1,10 +1,16 @@
 import { render } from 'preact';
 import {
+  clearArtworkMemoryCache,
+  hydrateArtworkCache,
+  notifyArtworkEvicted,
+} from '../shared/artwork-cache';
+import {
   addWeight,
   applyTasteBaseline,
   applyWeeklyDecayIfDue,
   banTrack,
   clearSessionHistory,
+  getAllCachedArtworks,
   getListeningStatsSummary,
   getSessionHistory,
   getSetting,
@@ -233,6 +239,7 @@ class OuWaveContentApp {
       onClearHistory: () => {
         void (async () => {
           await clearSessionHistory();
+          clearArtworkMemoryCache();
           this.sessionHistoryList = [];
           this.historyCursor = -1;
           this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily);
@@ -358,6 +365,7 @@ class OuWaveContentApp {
     await runV103ColdStartBoost();
     this.filters = await getWaveFilters();
     this.sessionHistoryList = await getSessionHistory(200);
+    hydrateArtworkCache(await getAllCachedArtworks());
     await applyWeeklyDecayIfDue();
     this.siteFontFamily = detectSiteFontFamily();
 
@@ -665,6 +673,7 @@ class OuWaveContentApp {
 
     if (msg.type === 'RESET_WAVE') {
       await resetAllWaveData({ preserveBaseline: true });
+      clearArtworkMemoryCache();
       this.hotCache.clear();
       this.queue = [];
       this.recentPlayed = [];
@@ -1023,7 +1032,10 @@ class OuWaveContentApp {
           playedAt: now,
           genre: normalizeGenre(stream.track.genre, stream.track.tag_list),
         };
-        await pushSessionHistory(histItem);
+        const evictedIds = await pushSessionHistory(histItem);
+        if (evictedIds.length > 0) {
+          notifyArtworkEvicted(evictedIds);
+        }
         this.sessionHistoryList = [histItem, ...this.sessionHistoryList].slice(0, 200);
         this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily);
       }

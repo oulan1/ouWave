@@ -3,6 +3,7 @@ import { computeListeningStats } from './stats';
 import {
   DEFAULT_WAVE_FILTERS,
   type BannedTrackRecord,
+  type CachedArtworkRecord,
   type ListenEventRecord,
   type ListeningStatsSummary,
   type MutedArtistRecord,
@@ -15,7 +16,7 @@ import {
 } from './types';
 
 export const DB_NAME = 'ouwave_db';
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 export const MAX_SESSION_HISTORY = 200;
 export const WEEKLY_DECAY_FACTOR = 0.92;
 export const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -31,6 +32,7 @@ export const STORES = {
   mutedArtists: 'muted_artists',
   settings: 'settings',
   listenEvents: 'listen_events',
+  artworkCache: 'artwork_cache',
 } as const;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -77,6 +79,9 @@ function openDatabase(): Promise<IDBDatabase> {
           autoIncrement: true,
         });
         le.createIndex('ts', 'ts', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORES.artworkCache)) {
+        db.createObjectStore(STORES.artworkCache, { keyPath: 'trackId' });
       }
     };
 
@@ -290,31 +295,91 @@ export async function unmuteArtist(artistId: number): Promise<void> {
   await txComplete(tx);
 }
 
-export async function pushSessionHistory(item: SessionHistoryItem): Promise<void> {
+export async function pushSessionHistory(item: SessionHistoryItem): Promise<number[]> {
   const db = await openDatabase();
-  const tx = db.transaction(STORES.sessionHistory, 'readwrite');
+  const tx = db.transaction([STORES.sessionHistory, STORES.artworkCache], 'readwrite');
   const store = tx.objectStore(STORES.sessionHistory);
+  const artStore = tx.objectStore(STORES.artworkCache);
   store.add(item);
 
-  const count = await reqToPromise<number>(store.count());
-  if (count > MAX_SESSION_HISTORY) {
-    let toDelete = count - MAX_SESSION_HISTORY;
-    await new Promise<void>((resolve, reject) => {
+  const evictedCandidates = new Set<number>();
+  const deletedArtworkIds: number[] = [];
+
+  await new Promise<void>((resolve, reject) => {
+    const countReq = store.count();
+    countReq.onerror = () => reject(countReq.error);
+    countReq.onsuccess = () => {
+      const count = countReq.result;
+      if (count <= MAX_SESSION_HISTORY) {
+        resolve();
+        return;
+      }
+      let toDelete = count - MAX_SESSION_HISTORY;
       const cursorReq = store.openCursor();
+      cursorReq.onerror = () => reject(cursorReq.error);
       cursorReq.onsuccess = () => {
         const cursor = cursorReq.result;
         if (cursor && toDelete > 0) {
+          const rec = cursor.value as SessionHistoryItem | undefined;
+          if (rec?.trackId) evictedCandidates.add(rec.trackId);
           cursor.delete();
           toDelete -= 1;
           cursor.continue();
-        } else {
-          resolve();
+          return;
         }
+        if (evictedCandidates.size === 0) {
+          resolve();
+          return;
+        }
+        const remReq = store.getAll();
+        remReq.onerror = () => reject(remReq.error);
+        remReq.onsuccess = () => {
+          const remaining = remReq.result as SessionHistoryItem[];
+          const keepIds = new Set(remaining.map((r) => r.trackId));
+          for (const trackId of evictedCandidates) {
+            if (!keepIds.has(trackId)) {
+              artStore.delete(trackId);
+              deletedArtworkIds.push(trackId);
+            }
+          }
+          resolve();
+        };
       };
-      cursorReq.onerror = () => reject(cursorReq.error);
-    });
-  }
+    };
+  });
+
   await txComplete(tx);
+  return deletedArtworkIds;
+}
+
+export async function putCachedArtwork(record: CachedArtworkRecord): Promise<void> {
+  if (!record.trackId) return;
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.artworkCache, 'readwrite');
+  tx.objectStore(STORES.artworkCache).put(record);
+  await txComplete(tx);
+}
+
+export async function getCachedArtwork(trackId: number): Promise<CachedArtworkRecord | undefined> {
+  if (!trackId) return undefined;
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.artworkCache, 'readonly');
+  return reqToPromise<CachedArtworkRecord | undefined>(
+    tx.objectStore(STORES.artworkCache).get(trackId),
+  );
+}
+
+export async function getAllCachedArtworks(): Promise<Map<number, CachedArtworkRecord>> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.artworkCache, 'readonly');
+  const rows = await reqToPromise<CachedArtworkRecord[]>(
+    tx.objectStore(STORES.artworkCache).getAll(),
+  );
+  const map = new Map<number, CachedArtworkRecord>();
+  for (const row of rows) {
+    if (row?.trackId) map.set(row.trackId, row);
+  }
+  return map;
 }
 
 export async function getSessionHistory(limit = MAX_SESSION_HISTORY): Promise<SessionHistoryItem[]> {
@@ -587,8 +652,9 @@ export async function applyTasteBaseline(
 
 export async function clearSessionHistory(): Promise<void> {
   const db = await openDatabase();
-  const tx = db.transaction(STORES.sessionHistory, 'readwrite');
+  const tx = db.transaction([STORES.sessionHistory, STORES.artworkCache], 'readwrite');
   tx.objectStore(STORES.sessionHistory).clear();
+  tx.objectStore(STORES.artworkCache).clear();
   await txComplete(tx);
 }
 

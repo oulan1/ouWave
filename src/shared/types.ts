@@ -80,6 +80,13 @@ export interface SessionHistoryItem {
   genre?: string;
 }
 
+export interface CachedArtworkRecord {
+  trackId: number;
+  dataUrl: string;
+  resolvedUrl?: string;
+  cachedAt: number;
+}
+
 export interface WeightRecord {
   key: string;
   label: string;

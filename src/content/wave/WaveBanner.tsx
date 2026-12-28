@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { captureArtworkToCache, getMemoryCachedArtwork } from '../../shared/artwork-cache';
 import { findExternalArtwork } from '../../shared/artwork-fallback';
 import { ACTIVITY_OPTIONS, LANGUAGE_OPTIONS, MOOD_OPTIONS, SC_GENRES } from '../../shared/genres';
 import type {
@@ -258,6 +259,11 @@ export function WaveBanner(props: WaveBannerProps) {
     if (!t) return;
     const scExhausted = scArtCandidates.every((u) => failedArtUrls.includes(u));
     if (!scExhausted || (extArt && extArt.trackId === t.id)) return;
+    const cached = getMemoryCachedArtwork(t.id);
+    if (cached?.dataUrl || (cached?.resolvedUrl && !failedArtUrls.includes(cached.resolvedUrl))) {
+      setExtArt({ trackId: t.id, url: cached.dataUrl || cached.resolvedUrl! });
+      return;
+    }
     let cancelled = false;
     void findExternalArtwork(t.title, t.user?.username).then((found) => {
       if (!cancelled && found) {
@@ -374,6 +380,15 @@ export function WaveBanner(props: WaveBannerProps) {
                   src={artwork}
                   alt=""
                   loading="eager"
+                  onLoad={(ev) => {
+                    if (props.track?.id && !artwork.startsWith('data:')) {
+                      void captureArtworkToCache(
+                        props.track.id,
+                        ev.currentTarget as HTMLImageElement,
+                        artwork,
+                      );
+                    }
+                  }}
                   onError={() => {
                     const failedUrl = artwork;
                     setFailedArtUrls((prev) =>

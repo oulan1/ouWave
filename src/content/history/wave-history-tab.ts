@@ -1,5 +1,12 @@
+import {
+  captureArtworkToCache,
+  getMemoryCachedArtwork,
+  hydrateArtworkCache,
+  subscribeArtworkCached,
+} from '../../shared/artwork-cache';
 import { findExternalArtwork } from '../../shared/artwork-fallback';
-import type { SessionHistoryItem } from '../../shared/types';
+import { getAllCachedArtworks } from '../../shared/db';
+import type { CachedArtworkRecord, SessionHistoryItem } from '../../shared/types';
 import type { SiteTheme } from '../theme';
 
 const TAB_ID = 'ouwave-history-tab';
@@ -274,6 +281,7 @@ export class WaveHistoryTab {
   private imgObserver: IntersectionObserver | null = null;
   private imgQueue: {
     img: HTMLImageElement;
+    trackId: number;
     url: string;
     attempt: number;
     title: string;
@@ -281,33 +289,99 @@ export class WaveHistoryTab {
     extTried: boolean;
   }[] = [];
   private imgInFlight = 0;
+  private lastRenderKey = '';
+  private cacheHydrated = false;
+  private latestItems: SessionHistoryItem[] = [];
+  private latestTheme: SiteTheme = 'dark';
+  private latestFont = '';
   private handlers: WaveHistoryTabHandlers;
 
   constructor(handlers: WaveHistoryTabHandlers) {
     this.handlers = handlers;
+    subscribeArtworkCached((rec) => this.applyCachedArtworkToDom(rec));
+  }
+
+  private applyCachedArtworkToDom(rec: CachedArtworkRecord): void {
+    if (!this.wrap) return;
+    const imgs = this.wrap.querySelectorAll<HTMLImageElement>(
+      `img.wh-art[data-ow-track-id="${rec.trackId}"]`,
+    );
+    for (const img of imgs) {
+      if (rec.dataUrl && !img.src.startsWith('data:')) {
+        this.imgObserver?.unobserve(img);
+        img.dataset.owCached = '1';
+        img.src = rec.dataUrl;
+        img.style.display = 'block';
+      } else if (
+        rec.resolvedUrl &&
+        img.dataset.owCached !== '1' &&
+        img.dataset.owExtTried !== '1' &&
+        img.style.display === 'none'
+      ) {
+        img.dataset.owSrc = rec.resolvedUrl;
+        img.dataset.owExtTried = '1';
+        this.imgQueue.push({
+          img,
+          trackId: rec.trackId,
+          url: rec.resolvedUrl,
+          attempt: 0,
+          title: img.dataset.owTitle ?? '',
+          artist: img.dataset.owArtist ?? '',
+          extTried: true,
+        });
+        this.pumpImageQueue();
+      }
+    }
+  }
+
+  private ensureCacheHydrated(): void {
+    if (this.cacheHydrated) return;
+    this.cacheHydrated = true;
+    void getAllCachedArtworks()
+      .then((map) => {
+        hydrateArtworkCache(map);
+        for (const rec of map.values()) {
+          this.applyCachedArtworkToDom(rec);
+        }
+      })
+      .catch(() => {
+        this.cacheHydrated = false;
+      });
   }
 
   private pumpImageQueue(): void {
     // Cap parallel sndcdn.com TLS connections to 3 so bursts aren't dropped
     while (this.imgInFlight < 3 && this.imgQueue.length > 0) {
       const task = this.imgQueue.shift()!;
-      if (!task.img.isConnected) continue;
+      if (!task.img.isConnected || task.img.dataset.owCached === '1') continue;
       this.imgInFlight += 1;
       const finish = () => {
         this.imgInFlight = Math.max(0, this.imgInFlight - 1);
         this.pumpImageQueue();
       };
       task.img.onload = () => {
+        if (task.img.dataset.owCached === '1') {
+          finish();
+          return;
+        }
         task.img.style.display = 'block';
+        const loadedUrl = task.img.currentSrc || task.url;
+        if (loadedUrl && !loadedUrl.startsWith('data:')) {
+          void captureArtworkToCache(task.trackId, task.img, loadedUrl);
+        }
         finish();
       };
       task.img.onerror = () => {
+        if (task.img.dataset.owCached === '1') {
+          finish();
+          return;
+        }
         task.img.style.display = 'none';
         finish();
         if (!task.extTried && task.attempt >= 1) {
           // Immediately try Apple Music / Deezer cover fallback on failed SC artwork
           void findExternalArtwork(task.title, task.artist).then((ext) => {
-            if (ext && task.img.isConnected) {
+            if (ext && task.img.isConnected && task.img.dataset.owCached !== '1') {
               this.imgQueue.push({
                 ...task,
                 url: ext,
@@ -321,7 +395,7 @@ export class WaveHistoryTab {
         }
         if (task.attempt < 1 && !task.extTried && task.img.isConnected) {
           window.setTimeout(() => {
-            if (task.img.isConnected) {
+            if (task.img.isConnected && task.img.dataset.owCached !== '1') {
               this.imgQueue.push({ ...task, attempt: task.attempt + 1 });
               this.pumpImageQueue();
             }
@@ -341,6 +415,11 @@ export class WaveHistoryTab {
   }
 
   private restoreHiddenContent(): void {
+    this.lastRenderKey = '';
+    this.imgObserver?.disconnect();
+    this.imgObserver = null;
+    this.imgQueue = [];
+    this.imgInFlight = 0;
     for (const el of this.hiddenSiblings) {
       el.style.display = '';
     }
@@ -351,6 +430,10 @@ export class WaveHistoryTab {
   }
 
   sync(items: SessionHistoryItem[], theme: SiteTheme, fontFamily: string): void {
+    this.latestItems = items;
+    this.latestTheme = theme;
+    this.latestFont = fontFamily;
+
     const onLibrary = isLibraryRoute(location.pathname);
     if (!onLibrary) {
       this.open = false;
@@ -378,7 +461,8 @@ export class WaveHistoryTab {
         ev.preventDefault();
         ev.stopPropagation();
         this.open = true;
-        this.sync(items, theme, fontFamily);
+        this.lastRenderKey = '';
+        this.sync(this.latestItems, this.latestTheme, this.latestFont);
       });
       tabItem.appendChild(link);
       const historyLi = historyLink.closest('li') ?? historyLink;
@@ -476,6 +560,13 @@ export class WaveHistoryTab {
     }
 
     if (!this.wrap) return;
+    const renderKey = `${theme}|${fontFamily}|${items.length}|${items[0]?.trackId ?? 0}|${items[0]?.playedAt ?? 0}|${items[items.length - 1]?.trackId ?? 0}`;
+    if (this.lastRenderKey === renderKey && this.wrap.children.length > 0) {
+      return;
+    }
+    this.lastRenderKey = renderKey;
+    this.ensureCacheHydrated();
+
     this.wrap.setAttribute('data-theme', theme);
     this.wrap.innerHTML = '';
 
@@ -522,10 +613,17 @@ export class WaveHistoryTab {
     this.imgQueue = [];
     this.imgInFlight = 0;
     const queuedImgs = new WeakSet<HTMLImageElement>();
-    const enqueueImg = (img: HTMLImageElement, url: string, title: string, artist: string, extTried = false) => {
-      if (queuedImgs.has(img)) return;
+    const enqueueImg = (
+      img: HTMLImageElement,
+      trackId: number,
+      url: string,
+      title: string,
+      artist: string,
+      extTried = false,
+    ) => {
+      if (queuedImgs.has(img) || img.dataset.owCached === '1') return;
       queuedImgs.add(img);
-      this.imgQueue.push({ img, url, attempt: 0, title, artist, extTried });
+      this.imgQueue.push({ img, trackId, url, attempt: 0, title, artist, extTried });
       this.pumpImageQueue();
     };
     this.imgObserver =
@@ -535,15 +633,23 @@ export class WaveHistoryTab {
               for (const entry of entries) {
                 if (!entry.isIntersecting) continue;
                 const img = entry.target as HTMLImageElement;
+                if (img.dataset.owCached === '1') {
+                  this.imgObserver?.unobserve(img);
+                  continue;
+                }
+                const trackId = Number(img.dataset.owTrackId || '0');
                 const url = img.dataset.owSrc;
                 const title = img.dataset.owTitle ?? '';
                 const artist = img.dataset.owArtist ?? '';
+                const extTried = img.dataset.owExtTried === '1';
                 this.imgObserver?.unobserve(img);
                 if (url) {
-                  enqueueImg(img, url, title, artist);
+                  enqueueImg(img, trackId, url, title, artist, extTried);
                 } else {
                   void findExternalArtwork(title, artist).then((ext) => {
-                    if (ext && img.isConnected) enqueueImg(img, ext, title, artist, true);
+                    if (ext && img.isConnected && img.dataset.owCached !== '1') {
+                      enqueueImg(img, trackId, ext, title, artist, true);
+                    }
                   });
                 }
               }
@@ -571,15 +677,36 @@ export class WaveHistoryTab {
       const img = document.createElement('img');
       img.className = 'wh-art';
       img.alt = '';
-      img.style.display = 'none';
-      img.dataset.owSrc = item.artworkUrl || '';
+      img.dataset.owTrackId = String(item.trackId);
       img.dataset.owTitle = item.title || '';
       img.dataset.owArtist = item.artist || '';
-      artWrap.appendChild(img);
-      if (this.imgObserver) {
-        this.imgObserver.observe(img);
-      } else if (item.artworkUrl) {
-        enqueueImg(img, item.artworkUrl, item.title, item.artist);
+
+      const cached = getMemoryCachedArtwork(item.trackId);
+      if (cached?.dataUrl) {
+        img.dataset.owCached = '1';
+        img.src = cached.dataUrl;
+        img.style.display = 'block';
+        artWrap.appendChild(img);
+      } else {
+        const preferredUrl = cached?.resolvedUrl || item.artworkUrl || '';
+        img.style.display = 'none';
+        img.dataset.owSrc = preferredUrl;
+        if (cached?.resolvedUrl && cached.resolvedUrl !== item.artworkUrl) {
+          img.dataset.owExtTried = '1';
+        }
+        artWrap.appendChild(img);
+        if (this.imgObserver) {
+          this.imgObserver.observe(img);
+        } else if (preferredUrl) {
+          enqueueImg(
+            img,
+            item.trackId,
+            preferredUrl,
+            item.title,
+            item.artist,
+            img.dataset.owExtTried === '1',
+          );
+        }
       }
 
       const meta = document.createElement('div');
