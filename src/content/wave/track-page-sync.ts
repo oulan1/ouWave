@@ -11,7 +11,7 @@ function fmtTime(sec: number): string {
 function normPath(url?: string): string {
   if (!url) return '';
   try {
-    return new URL(url, location.origin).pathname.replace(/\/+$/, '').toLowerCase();
+    return new URL(url, location.origin).pathname.replace(/^\/n(?=\/)/, '').replace(/\/+$/, '').toLowerCase();
   } catch {
     return '';
   }
@@ -26,41 +26,142 @@ export interface TrackPageHandlers {
 }
 
 const LYRICS_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 11h12M4 16h8"/><circle cx="18" cy="16" r="2.2" fill="currentColor" stroke="none"/></svg>`;
-
 const TIME_LEAF_RE = /^\d{1,2}:\d{2}$/;
 
-/** Pierces open Shadow DOM roots recursively while skipping ouWave's own Shadow hosts */
-function deepQueryAll<T extends Element = HTMLElement>(
-  root: ParentNode,
-  selector: string,
-  out: T[] = [],
-): T[] {
+const TRACK_SYNC_CSS = `
+  .ouwave-wf-overlay {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: linear-gradient(90deg, rgba(255, 85, 0, 0.24), rgba(255, 85, 0, 0.38));
+    border-right: 2px solid #ff5500;
+    pointer-events: none;
+    z-index: 4;
+    transition: width 0.14s linear;
+  }
+  .ouwave-lyrics-sidebar-btn {
+    width: 100%;
+    height: 40px;
+    margin: 2px 0;
+    padding: 0 16px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 85, 0, 0.55);
+    background: rgba(255, 85, 0, 0.12);
+    color: #ff6a1f;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+  }
+  .ouwave-lyrics-sidebar-btn:hover {
+    background: rgba(255, 85, 0, 0.24);
+    border-color: #ff5500;
+    color: #ffffff;
+    transform: translateY(-1px);
+  }
+  html.mui-theme-light .ouwave-lyrics-sidebar-btn,
+  body.theme-light .ouwave-lyrics-sidebar-btn {
+    background: rgba(255, 85, 0, 0.08);
+    color: #e64d00;
+  }
+  html.mui-theme-light .ouwave-lyrics-sidebar-btn:hover,
+  body.theme-light .ouwave-lyrics-sidebar-btn:hover {
+    background: #ff5500;
+    color: #ffffff;
+  }
+  .ouwave-lyrics-circle {
+    width: 34px;
+    height: 34px;
+    border-radius: 9999px;
+    border: 1px solid rgba(255, 85, 0, 0.6);
+    background: rgba(255, 85, 0, 0.14);
+    color: #ff5500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    margin: 0 4px;
+    flex-shrink: 0;
+    transition: background-color 0.14s ease, transform 0.12s ease, border-color 0.14s ease;
+  }
+  .ouwave-lyrics-circle.bottom {
+    width: 28px;
+    height: 28px;
+    margin: 0 6px;
+  }
+  .ouwave-lyrics-circle.floating {
+    position: fixed;
+    right: 24px;
+    bottom: 66px;
+    width: auto;
+    height: 40px;
+    padding: 0 16px;
+    gap: 8px;
+    border-radius: 9999px;
+    z-index: 99990;
+    background: rgba(24, 24, 28, 0.94);
+    border: 1.5px solid #ff5500;
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 85, 0, 0.22);
+  }
+  .ouwave-hero-play-active {
+    background-color: #ff5500 !important;
+    border-color: #ff5500 !important;
+    color: #ffffff !important;
+  }
+`;
+
+/**
+ * SoundCloud's redesigned track page runs inside a SAME-ORIGIN iframe:
+ *   iframe.webiIframeV2Layout.webiIframe[src^="https://soundcloud.com/n/"]
+ * Returns its live `contentDocument` when accessible, or null.
+ */
+function getWebiTrackDoc(): Document | null {
   try {
-    root.querySelectorAll<T>(selector).forEach((el) => out.push(el));
+    const iframe = document.querySelector<HTMLIFrameElement>(
+      'iframe.webiIframeV2Layout, iframe.webiIframe',
+    );
+    if (!iframe) return null;
+    const doc = iframe.contentDocument;
+    if (!doc || !doc.body) return null;
+    // Ensure iframe actually displays a track page (not /n/pages/standby)
+    const loc = doc.location?.pathname ?? '';
+    if (loc.includes('/pages/standby')) return null;
+    return doc;
   } catch {
-    // Ignore invalid selector edge cases
+    return null;
   }
-  const all = root.querySelectorAll('*');
-  for (let i = 0; i < all.length; i += 1) {
-    const el = all[i];
-    if (
-      el.id === 'ouwave-wave-host' ||
-      el.id === 'ouwave-eq-host' ||
-      el.id === 'ouwave-karaoke-host'
-    ) {
-      continue;
-    }
-    if (el.shadowRoot) {
-      deepQueryAll(el.shadowRoot, selector, out);
-    }
-  }
-  return out;
+}
+
+function getActiveTrackDocuments(): Document[] {
+  const docs: Document[] = [];
+  const webi = getWebiTrackDoc();
+  if (webi) docs.push(webi);
+  docs.push(document);
+  return docs;
+}
+
+function ensureStyleInDoc(doc: Document): void {
+  if (doc.getElementById('ouwave-track-sync-style')) return;
+  const style = doc.createElement('style');
+  style.id = 'ouwave-track-sync-style';
+  style.textContent = TRACK_SYNC_CSS;
+  (doc.head || doc.documentElement).appendChild(style);
 }
 
 /**
- * Syncs BOTH classic (.fullListenHero) and redesigned React track hero pages when viewing
- * the currently playing «Моя волна» track: Play/Pause, Like, elapsed time, orange waveform
- * overlay + playhead, seek capture, AND circular Karaoke/Lyrics button right next to `...`.
+ * Syncs classic SoundCloud track pages AND the new same-origin webiIframe track pages
+ * (Play/Pause, Like, elapsed time, orange waveform overlay + playhead, seek, AND
+ * prominent "Текст песни" button placed directly above Fans in aside[aria-label="Track sidebar"]!).
  */
 export class TrackPageSync {
   private handlers: TrackPageHandlers;
@@ -73,119 +174,9 @@ export class TrackPageSync {
   private origTimeText = '0:00';
   private lyricsBtn: HTMLButtonElement | null = null;
   private bottomLyricsBtn: HTMLButtonElement | null = null;
-  private styleInjected = false;
 
   constructor(handlers: TrackPageHandlers) {
     this.handlers = handlers;
-  }
-
-  private ensureStyle(): void {
-    if (this.styleInjected || document.getElementById('ouwave-track-sync-style')) return;
-    this.styleInjected = true;
-    const style = document.createElement('style');
-    style.id = 'ouwave-track-sync-style';
-    style.textContent = `
-      .ouwave-wf-overlay {
-        position: absolute;
-        inset: 0 auto 0 0;
-        background: linear-gradient(90deg, rgba(255, 85, 0, 0.24), rgba(255, 85, 0, 0.38));
-        border-right: 2px solid #ff5500;
-        pointer-events: none;
-        z-index: 4;
-        transition: width 0.14s linear;
-      }
-      .ouwave-lyrics-circle {
-        width: 34px;
-        height: 34px;
-        border-radius: 9999px;
-        border: 1px solid rgba(255, 85, 0, 0.6);
-        background: rgba(255, 85, 0, 0.14);
-        color: #ff5500;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        cursor: pointer;
-        padding: 0;
-        margin: 0 4px;
-        flex-shrink: 0;
-        vertical-align: middle;
-        align-self: center;
-        position: relative;
-        z-index: 5;
-        transition: background-color 0.14s ease, transform 0.12s ease, border-color 0.14s ease;
-      }
-      .ouwave-lyrics-circle:hover {
-        background: rgba(255, 85, 0, 0.26);
-        border-color: #ff5500;
-        transform: scale(1.06);
-      }
-      .ouwave-lyrics-circle.bottom {
-        width: 28px;
-        height: 28px;
-        margin: 0 6px;
-      }
-      .ouwave-lyrics-sidebar-btn {
-        width: 100%;
-        height: 40px;
-        margin: 12px 0;
-        padding: 0 16px;
-        border-radius: 6px;
-        border: 1px solid rgba(255, 85, 0, 0.55);
-        background: rgba(255, 85, 0, 0.12);
-        color: #ff6a1f;
-        font-family: inherit;
-        font-size: 13px;
-        font-weight: 600;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 8px;
-        cursor: pointer;
-        box-sizing: border-box;
-        transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
-      }
-      .ouwave-lyrics-sidebar-btn:hover {
-        background: rgba(255, 85, 0, 0.22);
-        border-color: #ff5500;
-        color: #ffffff;
-        transform: translateY(-1px);
-      }
-      body.theme-light .ouwave-lyrics-sidebar-btn {
-        background: rgba(255, 85, 0, 0.08);
-        color: #e64d00;
-      }
-      body.theme-light .ouwave-lyrics-sidebar-btn:hover {
-        background: #ff5500;
-        color: #ffffff;
-      }
-      .ouwave-lyrics-circle.floating {
-        position: fixed;
-        right: 24px;
-        bottom: 66px;
-        width: auto;
-        height: 40px;
-        padding: 0 16px;
-        gap: 8px;
-        border-radius: 9999px;
-        z-index: 99990;
-        background: rgba(24, 24, 28, 0.94);
-        border: 1.5px solid #ff5500;
-        color: #ffffff;
-        font-family: inherit;
-        font-size: 13px;
-        font-weight: 600;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 85, 0, 0.22);
-      }
-      body.theme-light .ouwave-lyrics-circle {
-        background: rgba(255, 85, 0, 0.08);
-      }
-      .ouwave-hero-play-active {
-        background-color: #ff5500 !important;
-        border-color: #ff5500 !important;
-        color: #ffffff !important;
-      }
-    `;
-    (document.head || document.documentElement).appendChild(style);
   }
 
   private unbindHero(): void {
@@ -211,41 +202,42 @@ export class TrackPageSync {
 
   isViewingTrack(track: ScTrack | null): boolean {
     if (!track) return false;
-    const currentPath = location.pathname.replace(/\/+$/, '').toLowerCase();
+    const currentPath = normPath(location.pathname);
     const trackPath = normPath(track.permalink_url);
     return Boolean(currentPath && trackPath && currentPath === trackPath);
   }
 
-  /** Finds the track hero card for BOTH classic SC and redesigned React track pages */
-  private findHeroElement(): HTMLElement | null {
+  private findHeroElement(): { doc: Document; hero: HTMLElement } | null {
+    // 1. Same-origin webiIframe track page (verified from DevTools: section[aria-label="Track header"])
+    const webi = getWebiTrackDoc();
+    if (webi) {
+      const headers = webi.querySelectorAll<HTMLElement>('section[aria-label="Track header"]');
+      for (const sec of headers) {
+        if (sec.getBoundingClientRect().height > 100) {
+          return { doc: webi, hero: sec };
+        }
+      }
+      const main = webi.querySelector<HTMLElement>('main#main, main');
+      if (main) return { doc: webi, hero: main };
+    }
+
+    // 2. Classic outer SoundCloud track page
     const classic = document.querySelector<HTMLElement>(
       '.fullListenHero, .soundHeader, #content .sound__hero',
     );
-    if (classic) return classic;
+    if (classic) return { doc: document, hero: classic };
 
-    // Redesigned track hero: walk up from #content h1 until ancestor contains a wide waveform canvas/time label
-    const h1 = document.querySelector<HTMLElement>('#content h1');
-    if (!h1) return null;
-    let cur: HTMLElement | null = h1.parentElement;
-    for (let depth = 0; cur && depth < 7 && cur.id !== 'content'; depth += 1) {
-      const hasCanvas = Array.from(cur.querySelectorAll('canvas')).some(
-        (c) => c.getBoundingClientRect().width >= 200,
-      );
-      if (hasCanvas) return cur;
-      cur = cur.parentElement;
-    }
-    return h1.closest('section, article, header') as HTMLElement | null;
+    return null;
   }
 
-  private findElapsedTimeEl(hero: HTMLElement): HTMLElement | null {
+  private findElapsedTimeEl(doc: Document, hero: HTMLElement): HTMLElement | null {
     const classic = hero.querySelector<HTMLElement>(
       '.waveform__timePassed, .waveformTime__passed',
     );
     if (classic) return (classic.querySelector('span:last-child') as HTMLElement | null) ?? classic;
 
-    // Fallback: locate leaf elements displaying "0:00" .. "59:59" inside hero (top one is elapsed, bottom one is duration)
     const timeLeaves: HTMLElement[] = [];
-    const walker = document.createTreeWalker(hero, NodeFilter.SHOW_ELEMENT);
+    const walker = doc.createTreeWalker(hero, NodeFilter.SHOW_ELEMENT);
     let node = walker.nextNode() as HTMLElement | null;
     while (node) {
       if (
@@ -261,7 +253,6 @@ export class TrackPageSync {
       node = walker.nextNode() as HTMLElement | null;
     }
     if (timeLeaves.length === 0) return null;
-    // Pick the topmost time indicator (on SC hero, elapsed time sits above duration!)
     timeLeaves.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
     return timeLeaves[0];
   }
@@ -270,7 +261,6 @@ export class TrackPageSync {
     const classic = hero.querySelector<HTMLElement>('.waveform__scene, .waveform');
     if (classic) return classic;
 
-    // Fallback: parent container of the widest <canvas> inside hero
     let best: HTMLCanvasElement | null = null;
     let bestW = 0;
     for (const c of hero.querySelectorAll('canvas')) {
@@ -287,7 +277,6 @@ export class TrackPageSync {
     const classic = hero.querySelector<HTMLElement>('.sc-button-play, .playButton');
     if (classic) return classic;
 
-    // Fallback: large circular Play button (>= 40x40) near top-left of hero
     for (const btn of hero.querySelectorAll<HTMLElement>('button')) {
       const r = btn.getBoundingClientRect();
       if (r.width >= 40 && r.height >= 40 && Math.abs(r.width - r.height) <= 10) {
@@ -305,7 +294,6 @@ export class TrackPageSync {
     currentTime: number;
     duration: number;
   }): void {
-    this.ensureStyle();
     this.playing = params.playing;
     this.duration = params.duration > 0 ? params.duration : (params.track?.duration ?? 0) / 1000;
 
@@ -317,8 +305,10 @@ export class TrackPageSync {
       return;
     }
 
-    const hero = this.findHeroElement();
-    if (!hero) return;
+    const found = this.findHeroElement();
+    if (!found) return;
+    const { doc, hero } = found;
+    ensureStyleInDoc(doc);
 
     if (this.attachedHero !== hero) {
       this.unbindHero();
@@ -326,7 +316,6 @@ export class TrackPageSync {
       hero.addEventListener('click', this.onHeroClickCapture, true);
     }
 
-    // Play/Pause button sync
     const playBtn = this.findHeroPlayBtn(hero);
     if (playBtn) {
       playBtn.classList.toggle('sc-button-pause', params.playing);
@@ -342,16 +331,14 @@ export class TrackPageSync {
       );
     }
 
-    // Hero like button
-    const likeBtn = document.querySelector<HTMLElement>(
+    const likeBtn = doc.querySelector<HTMLElement>(
       '.listenEngagement .sc-button-like, .fullListenHero .sc-button-like',
     );
     if (likeBtn) {
       likeBtn.classList.toggle('sc-button-selected', params.liked);
     }
 
-    // Elapsed time sync (works for classic AND redesigned hero!)
-    const timeEl = this.findElapsedTimeEl(hero);
+    const timeEl = this.findElapsedTimeEl(doc, hero);
     if (timeEl) {
       if (this.syncedTimeEl !== timeEl) {
         if (this.syncedTimeEl?.isConnected) {
@@ -366,7 +353,6 @@ export class TrackPageSync {
       }
     }
 
-    // Orange waveform progress overlay & playhead
     const waveform = this.findWaveformEl(hero);
     if (waveform) {
       if (this.attachedWaveform !== waveform) {
@@ -375,12 +361,13 @@ export class TrackPageSync {
         this.attachedWaveform = waveform;
         waveform.addEventListener('click', this.onWaveformClickCapture, true);
       }
-      if (getComputedStyle(waveform).position === 'static') {
+      const view = doc.defaultView ?? window;
+      if (view.getComputedStyle(waveform).position === 'static') {
         waveform.style.position = 'relative';
       }
       let overlay = waveform.querySelector<HTMLElement>('.ouwave-wf-overlay');
       if (!overlay) {
-        overlay = document.createElement('div');
+        overlay = doc.createElement('div');
         overlay.className = 'ouwave-wf-overlay';
         waveform.appendChild(overlay);
       }
@@ -390,88 +377,104 @@ export class TrackPageSync {
     }
   }
 
-  /** Finds the right-sidebar anchor directly above FANS (or below PLAYS/LIKES/REPOSTS stats) */
-  private findSidebarLyricsAnchor(): { parent: HTMLElement; before: Element | null } | null {
-    // 1. Find FANS / ФАНАТЫ section heading inside right sidebar (Light DOM + open Shadow DOM)
-    const candidates = deepQueryAll<HTMLElement>(document, 'h2, h3, h4, span, div');
-    for (const el of candidates) {
-      if (el.children.length > 1) continue;
-      const txt = el.textContent?.trim() ?? '';
-      if (!/^(FANS|ФАНАТЫ)$/i.test(txt)) continue;
-      const rect = el.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0 || rect.left < window.innerWidth * 0.45) continue;
-
-      // Walk up to the direct section block for FANS so we insert cleanly right above it
-      let section: HTMLElement | null = el;
-      for (let d = 0; d < 5 && section?.parentElement; d += 1) {
-        const parentEl: HTMLElement = section.parentElement;
-        if (parentEl.children.length >= 2 && parentEl.getBoundingClientRect().height > rect.height + 60) {
-          return { parent: parentEl, before: section };
+  /**
+   * Finds the exact sidebar slot directly above Fans in:
+   *  1) webiIframe's `aside[aria-label="Track sidebar"]` (verified live from DevTools!)
+   *  2) classic `.l-sidebar-right`
+   */
+  private findSidebarLyricsAnchor(): {
+    doc: Document;
+    parent: HTMLElement;
+    before: Element | null;
+  } | null {
+    for (const doc of getActiveTrackDocuments()) {
+      // 1. Verified exact selector inside SoundCloud's webiIframeV2Layout!
+      const aside = doc.querySelector<HTMLElement>('aside[aria-label="Track sidebar"]');
+      if (aside) {
+        // Find direct child div of <aside> containing the "Fans" / "Фанаты" heading
+        const headings = aside.querySelectorAll<HTMLElement>('h2, h3, h4, h5');
+        for (const h of headings) {
+          const txt = h.textContent?.trim() ?? '';
+          if (!/^(Fans|Фанаты)$/i.test(txt)) continue;
+          let direct: HTMLElement | null = h;
+          while (direct && direct.parentElement && direct.parentElement !== aside) {
+            direct = direct.parentElement;
+          }
+          if (direct && direct.parentElement === aside) {
+            return { doc, parent: aside, before: direct };
+          }
         }
-        section = parentEl;
+        // Fallback: after the first child (artist card + stats)
+        const second = aside.children[1] ?? null;
+        return { doc, parent: aside, before: second };
       }
-      if (el.parentElement) return { parent: el.parentElement, before: el };
-    }
 
-    // 2. Fallback: classic .l-sidebar-right
-    const sidebar = deepQueryAll<HTMLElement>(document, '.l-sidebar-right')[0];
-    if (sidebar && sidebar.getBoundingClientRect().width > 0) {
-      return { parent: sidebar, before: sidebar.firstElementChild };
+      // 2. Classic SoundCloud right sidebar
+      const sidebar = doc.querySelector<HTMLElement>('.l-sidebar-right');
+      if (sidebar && sidebar.getBoundingClientRect().width > 0) {
+        return { doc, parent: sidebar, before: sidebar.firstElementChild };
+      }
     }
-
     return null;
   }
 
-  /** Injects a prominent "Текст песни" button right above FANS in the track sidebar (floating pill fallback if closed Shadow/MFE) */
+  private createLyricsButton(targetDoc: Document): HTMLButtonElement {
+    const btn = targetDoc.createElement('button');
+    btn.type = 'button';
+    btn.title = 'Открыть текст песни / караоке (LRCLIB)';
+    btn.setAttribute('aria-label', 'Текст песни');
+    btn.innerHTML = `${LYRICS_SVG}<span>Текст песни</span>`;
+    btn.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.handlers.onOpenLyrics();
+    });
+    return btn;
+  }
+
+  /** Injects prominent "Текст песни" button right above Fans inside webiIframe's sidebar (or floating fallback) */
   syncTrackPageLyricsButton(show: boolean): void {
-    this.ensureStyle();
     if (!show) {
       this.lyricsBtn?.remove();
       this.lyricsBtn = null;
       return;
     }
 
-    const sidebarAnchor = this.findSidebarLyricsAnchor();
+    const anchor = this.findSidebarLyricsAnchor();
+    const targetDoc = anchor?.doc ?? document;
+    ensureStyleInDoc(targetDoc);
 
-    if (!this.lyricsBtn) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.title = 'Открыть текст песни / караоке (LRCLIB)';
-      btn.setAttribute('aria-label', 'Текст песни');
-      btn.innerHTML = `${LYRICS_SVG}<span>Текст песни</span>`;
-      btn.addEventListener('click', (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        this.handlers.onOpenLyrics();
-      });
-      this.lyricsBtn = btn;
+    // Re-create button if ownerDocument changed (outer document <-> webiIframe contentDocument)
+    if (!this.lyricsBtn || this.lyricsBtn.ownerDocument !== targetDoc) {
+      this.lyricsBtn?.remove();
+      this.lyricsBtn = this.createLyricsButton(targetDoc);
     }
 
-    if (sidebarAnchor) {
+    if (anchor) {
       this.lyricsBtn.className = 'ouwave-lyrics-sidebar-btn';
       if (
-        this.lyricsBtn.parentElement !== sidebarAnchor.parent ||
-        (sidebarAnchor.before && this.lyricsBtn.nextElementSibling !== sidebarAnchor.before)
+        this.lyricsBtn.parentElement !== anchor.parent ||
+        (anchor.before && this.lyricsBtn.nextElementSibling !== anchor.before)
       ) {
-        if (sidebarAnchor.before && sidebarAnchor.before.parentElement === sidebarAnchor.parent) {
-          sidebarAnchor.parent.insertBefore(this.lyricsBtn, sidebarAnchor.before);
+        if (anchor.before && anchor.before.parentElement === anchor.parent) {
+          anchor.parent.insertBefore(this.lyricsBtn, anchor.before);
         } else {
-          sidebarAnchor.parent.prepend(this.lyricsBtn);
+          anchor.parent.appendChild(this.lyricsBtn);
         }
       }
       return;
     }
 
-    // Failsafe if sidebar lives inside an unreachable container: visible labeled floating pill
+    ensureStyleInDoc(document);
     this.lyricsBtn.className = 'ouwave-lyrics-circle floating';
     if (this.lyricsBtn.parentElement !== document.body) {
       (document.body ?? document.documentElement).appendChild(this.lyricsBtn);
     }
   }
 
-  /** Injects circular Lyrics/Karaoke button into the bottom `.playControls__elements` bar when lyrics exist */
+  /** Injects circular Lyrics/Karaoke button into the bottom `.playControls__elements` bar */
   syncBottomLyricsButton(show: boolean): void {
-    this.ensureStyle();
+    ensureStyleInDoc(document);
     if (!show) {
       this.bottomLyricsBtn?.remove();
       this.bottomLyricsBtn = null;
@@ -564,7 +567,7 @@ export function readTrackPageMeta(): { title: string; artist: string } | null {
     };
   }
 
-  // 2. Redesigned SoundCloud track page (skip non-track routes)
+  // 2. Check inside same-origin webiIframe track page
   const parts = location.pathname.split('/').filter(Boolean);
   const nonTrackRoots = new Set([
     'discover',
@@ -582,21 +585,22 @@ export function readTrackPageMeta(): { title: string; artist: string } | null {
     return null;
   }
 
-  const h1 = deepQueryAll<HTMLElement>(document, '#content h1, h1')[0];
-  const h1Title = h1?.textContent?.trim() ?? '';
-  if (h1Title) {
-    const artistLink = deepQueryAll<HTMLAnchorElement>(
-      document,
-      `a[href="/${parts[0]}"], a[href="https://soundcloud.com/${parts[0]}"]`,
-    )[0];
-    return {
-      title: h1Title,
-      artist: artistLink?.textContent?.trim() ?? parts[0],
-    };
+  const webi = getWebiTrackDoc();
+  if (webi) {
+    const h1 = webi.querySelector<HTMLElement>('h1');
+    const title = h1?.textContent?.trim() ?? '';
+    if (title) {
+      const artistLink = webi.querySelector<HTMLAnchorElement>(
+        `a[href*="/${parts[0]}"]`,
+      );
+      return {
+        title,
+        artist: artistLink?.textContent?.trim() ?? parts[0],
+      };
+    }
   }
 
-  // 3. Bulletproof fallback from document.title (works even inside closed Shadow DOM!)
-  // Examples: "вредно by madk1d | Listen online for free on SoundCloud", "Stream German Flow by biz | ..."
+  // 3. Fallback from document.title (e.g., "вредно by madk1d | Listen online...")
   const docTitle = document.title.replace(/^Stream\s+/i, '').split('|')[0].trim();
   const byMatch = docTitle.match(/^(.+?)\s+by\s+(.+)$/i);
   if (byMatch) {

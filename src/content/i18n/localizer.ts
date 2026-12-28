@@ -8,6 +8,8 @@ import { translateDynamicString } from './pluralize';
 const UGC_EXCLUSION_SELECTOR = [
   '#ouwave-wave-host',
   '#ouwave-eq-host',
+  '#ouwave-karaoke-host',
+  'section[aria-label="Track header"] h1',
   '[data-ouwave-ugc]',
   '.playableTile__mainHeading',
   '.playableTile__usernameHeading',
