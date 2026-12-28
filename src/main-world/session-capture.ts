@@ -1,6 +1,59 @@
-import type { ScUser, SessionInfo } from '../shared/types';
+import type { ScTrack, ScUser, SessionInfo } from '../shared/types';
 
 export type SessionListener = (session: SessionInfo) => void;
+export type TracksSeenListener = (tracks: Partial<ScTrack>[]) => void;
+export type NativeLikeListener = (trackId: number, liked: boolean) => void;
+
+const TRACK_LIKE_RE = /\/users\/\d+\/track_likes\/(\d+)/;
+
+function extractSlimTrack(obj: unknown): Partial<ScTrack> | null {
+  if (!obj || typeof obj !== 'object') return null;
+  const o = obj as Record<string, unknown>;
+  if (o.kind !== 'track' && typeof o.duration !== 'number') return null;
+  if (typeof o.id !== 'number' || typeof o.title !== 'string') return null;
+  const user = o.user as Record<string, unknown> | undefined;
+  if (!user || typeof user.id !== 'number') return null;
+  return {
+    id: o.id,
+    title: o.title,
+    user_id: typeof o.user_id === 'number' ? o.user_id : user.id,
+    user: {
+      id: user.id,
+      username: typeof user.username === 'string' ? user.username : '',
+      permalink_url: typeof user.permalink_url === 'string' ? user.permalink_url : undefined,
+    },
+    genre: typeof o.genre === 'string' ? o.genre : '',
+    tag_list: typeof o.tag_list === 'string' ? o.tag_list : '',
+    duration: typeof o.duration === 'number' ? o.duration : 0,
+    permalink_url: typeof o.permalink_url === 'string' ? o.permalink_url : '',
+  };
+}
+
+function harvestTracks(data: unknown): Partial<ScTrack>[] {
+  const out: Partial<ScTrack>[] = [];
+  const push = (item: unknown) => {
+    const slim = extractSlimTrack(item);
+    if (slim) out.push(slim);
+  };
+  if (Array.isArray(data)) {
+    for (const el of data.slice(0, 40)) {
+      push(el);
+      if (el && typeof el === 'object' && 'track' in el) push((el as Record<string, unknown>).track);
+    }
+  } else if (data && typeof data === 'object') {
+    const rec = data as Record<string, unknown>;
+    push(rec);
+    if (Array.isArray(rec.collection)) {
+      for (const el of rec.collection.slice(0, 40)) {
+        push(el);
+        if (el && typeof el === 'object' && 'track' in el) {
+          push((el as Record<string, unknown>).track);
+        }
+      }
+    }
+  }
+  return out;
+}
 
 function readOauthCookie(): string | null {
   try {
@@ -45,11 +98,18 @@ export class SessionCapture {
     currentUser: null,
   };
   private listener: SessionListener;
+  private onTracksSeen?: TracksSeenListener;
+  private onNativeLike?: NativeLikeListener;
   private installed = false;
   private lastSerialized = '';
 
-  constructor(listener: SessionListener) {
+  constructor(
+    listener: SessionListener,
+    opts?: { onTracksSeen?: TracksSeenListener; onNativeLike?: NativeLikeListener },
+  ) {
     this.listener = listener;
+    this.onTracksSeen = opts?.onTracksSeen;
+    this.onNativeLike = opts?.onNativeLike;
   }
 
   getSession(): SessionInfo {
@@ -136,6 +196,19 @@ export class SessionCapture {
 
       const response = await origFetch(input, init);
 
+      // Detect native SC Like/Unlike actions passively
+      if (self.onNativeLike && urlStr.includes('api-v2.soundcloud.com')) {
+        const likeMatch = urlStr.match(TRACK_LIKE_RE);
+        if (likeMatch && response.ok) {
+          const method = (
+            init?.method ??
+            (input instanceof Request ? input.method : 'GET')
+          ).toUpperCase();
+          if (method === 'PUT') self.onNativeLike(Number(likeMatch[1]), true);
+          else if (method === 'DELETE') self.onNativeLike(Number(likeMatch[1]), false);
+        }
+      }
+
       if (looksLikeMeUrl(urlStr) && response.ok) {
         try {
           const clone = response.clone();
@@ -143,6 +216,27 @@ export class SessionCapture {
           self.updateUser(data);
         } catch {
           // Ignore parse errors
+        }
+      } else if (
+        self.onTracksSeen &&
+        response.ok &&
+        urlStr.includes('api-v2.soundcloud.com') &&
+        /\/(tracks|resolve|search|charts|likes|related|stream|playlists)/.test(urlStr)
+      ) {
+        try {
+          const ct = response.headers.get('content-type') ?? '';
+          if (ct.includes('json')) {
+            const clone = response.clone();
+            void clone
+              .json()
+              .then((json) => {
+                const tracks = harvestTracks(json);
+                if (tracks.length > 0) self.onTracksSeen?.(tracks);
+              })
+              .catch(() => {});
+          }
+        } catch {
+          // Ignore
         }
       }
 

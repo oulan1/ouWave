@@ -29,6 +29,34 @@ const LYRICS_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" 
 
 const TIME_LEAF_RE = /^\d{1,2}:\d{2}$/;
 
+/** Pierces open Shadow DOM roots recursively while skipping ouWave's own Shadow hosts */
+function deepQueryAll<T extends Element = HTMLElement>(
+  root: ParentNode,
+  selector: string,
+  out: T[] = [],
+): T[] {
+  try {
+    root.querySelectorAll<T>(selector).forEach((el) => out.push(el));
+  } catch {
+    // Ignore invalid selector edge cases
+  }
+  const all = root.querySelectorAll('*');
+  for (let i = 0; i < all.length; i += 1) {
+    const el = all[i];
+    if (
+      el.id === 'ouwave-wave-host' ||
+      el.id === 'ouwave-eq-host' ||
+      el.id === 'ouwave-karaoke-host'
+    ) {
+      continue;
+    }
+    if (el.shadowRoot) {
+      deepQueryAll(el.shadowRoot, selector, out);
+    }
+  }
+  return out;
+}
+
 /**
  * Syncs BOTH classic (.fullListenHero) and redesigned React track hero pages when viewing
  * the currently playing «Моя волна» track: Play/Pause, Like, elapsed time, orange waveform
@@ -95,6 +123,17 @@ export class TrackPageSync {
         width: 28px;
         height: 28px;
         margin: 0 6px;
+      }
+      .ouwave-lyrics-circle.floating {
+        position: fixed;
+        right: 24px;
+        bottom: 66px;
+        width: 42px;
+        height: 42px;
+        z-index: 99990;
+        background: rgba(24, 24, 28, 0.92);
+        border: 1.5px solid #ff5500;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 85, 0, 0.2);
       }
       body.theme-light .ouwave-lyrics-circle {
         background: rgba(255, 85, 0, 0.08);
@@ -320,18 +359,20 @@ export class TrackPageSync {
       return null;
     };
 
-    // 1. Classic SoundCloud action group
+    // 1. Classic SoundCloud action group (pierces open shadowRoot too!)
     const classic = pickVisible(
-      document.querySelectorAll<HTMLElement>(
+      deepQueryAll<HTMLElement>(
+        document,
         '.listenEngagement__actions .sc-button-group, .soundActions.listenEngagement__actions .sc-button-group, .listenEngagement .soundActions .sc-button-group',
       ),
     );
     if (classic) return classic;
 
-    // 2. Redesigned track page: locate the comment input inside #content and grab the horizontal button row beside it!
+    // 2. Redesigned track page: locate comment input anywhere (including open shadowRoot) and pick circular buttons row!
     const commentInput = pickVisible(
-      document.querySelectorAll<HTMLElement>(
-        '#content input[placeholder*="comment" i], #content input[placeholder*="комментар" i], #content textarea[placeholder*="comment" i], #content textarea[placeholder*="комментар" i]',
+      deepQueryAll<HTMLElement>(
+        document,
+        'input[placeholder*="comment" i], input[placeholder*="комментар" i], textarea[placeholder*="comment" i], textarea[placeholder*="комментар" i]',
       ),
     );
     if (commentInput) {
@@ -343,7 +384,6 @@ export class TrackPageSync {
           return r.width >= 26 && r.width <= 46 && Math.abs(r.width - r.height) <= 8;
         });
         if (circularBtns.length >= 3) {
-          // Place directly into the parent holding the circular buttons (next to `...`!)
           const lastBtn = circularBtns[circularBtns.length - 1];
           return lastBtn.parentElement ?? cur;
         }
@@ -351,16 +391,17 @@ export class TrackPageSync {
       }
     }
 
-    // 3. Fallback by More / Share button anywhere inside hero
+    // 3. Fallback by More / Share button anywhere inside document/open shadowRoots
     const moreOrShare = pickVisible(
-      document.querySelectorAll<HTMLElement>(
-        '#content button.sc-button-more, #content button[aria-label*="More" i], #content button[aria-label*="Ещё" i], #content button[title*="More" i], #content button[title*="Ещё" i], #content button.sc-button-share, #content button[aria-label*="Share" i], #content button[aria-label*="Поделиться" i]',
+      deepQueryAll<HTMLElement>(
+        document,
+        'button.sc-button-more, button[aria-label*="More" i], button[aria-label*="Ещё" i], button[title*="More" i], button[title*="Ещё" i], button.sc-button-share, button[aria-label*="Share" i], button[aria-label*="Поделиться" i]',
       ),
     );
     return moreOrShare?.parentElement ?? null;
   }
 
-  /** Injects circular Lyrics/Karaoke button into the track page action bar when lyrics exist */
+  /** Injects circular Lyrics/Karaoke button into the track page action bar (with floating fallback if DOM is closed Shadow/MFE!) */
   syncTrackPageLyricsButton(show: boolean): void {
     this.ensureStyle();
     if (!show) {
@@ -370,7 +411,6 @@ export class TrackPageSync {
     }
 
     const actionsBar = this.findTrackActionsRow();
-    if (!actionsBar) return;
 
     if (!this.lyricsBtn) {
       const btn = document.createElement('button');
@@ -387,19 +427,38 @@ export class TrackPageSync {
       this.lyricsBtn = btn;
     }
 
-    if (this.lyricsBtn.parentElement !== actionsBar) {
-      // Match sibling circular button height/width if present
-      const siblingBtn = Array.from(actionsBar.querySelectorAll<HTMLElement>('button')).find((b) => {
-        const r = b.getBoundingClientRect();
-        return b !== this.lyricsBtn && r.width >= 26 && r.width <= 46 && Math.abs(r.width - r.height) <= 8;
-      });
-      if (siblingBtn) {
-        const r = siblingBtn.getBoundingClientRect();
-        const sz = `${Math.round(r.height)}px`;
-        this.lyricsBtn.style.width = sz;
-        this.lyricsBtn.style.height = sz;
+    if (actionsBar) {
+      this.lyricsBtn.classList.remove('floating');
+      if (this.lyricsBtn.parentElement !== actionsBar) {
+        const siblingBtn = Array.from(actionsBar.querySelectorAll<HTMLElement>('button')).find(
+          (b) => {
+            const r = b.getBoundingClientRect();
+            return (
+              b !== this.lyricsBtn &&
+              r.width >= 26 &&
+              r.width <= 46 &&
+              Math.abs(r.width - r.height) <= 8
+            );
+          },
+        );
+        if (siblingBtn) {
+          const r = siblingBtn.getBoundingClientRect();
+          const sz = `${Math.round(r.height)}px`;
+          this.lyricsBtn.style.width = sz;
+          this.lyricsBtn.style.height = sz;
+        }
+        actionsBar.appendChild(this.lyricsBtn);
       }
-      actionsBar.appendChild(this.lyricsBtn);
+      return;
+    }
+
+    // Failsafe: if SoundCloud wrapped the track hero inside a closed Shadow DOM / opaque container,
+    // render a sleek fixed circular Lyrics button right on the track page so it's ALWAYS visible!
+    this.lyricsBtn.classList.add('floating');
+    this.lyricsBtn.style.removeProperty('width');
+    this.lyricsBtn.style.removeProperty('height');
+    if (this.lyricsBtn.parentElement !== document.body) {
+      (document.body ?? document.documentElement).appendChild(this.lyricsBtn);
     }
   }
 
@@ -516,17 +575,31 @@ export function readTrackPageMeta(): { title: string; artist: string } | null {
     return null;
   }
 
-  const h1 = document.querySelector<HTMLElement>('#content h1');
-  const title = h1?.textContent?.trim() ?? '';
-  if (!title) return null;
+  const h1 = deepQueryAll<HTMLElement>(document, '#content h1, h1')[0];
+  const h1Title = h1?.textContent?.trim() ?? '';
+  if (h1Title) {
+    const artistLink = deepQueryAll<HTMLAnchorElement>(
+      document,
+      `a[href="/${parts[0]}"], a[href="https://soundcloud.com/${parts[0]}"]`,
+    )[0];
+    return {
+      title: h1Title,
+      artist: artistLink?.textContent?.trim() ?? parts[0],
+    };
+  }
 
-  const artistLink = document.querySelector<HTMLAnchorElement>(
-    `#content a[href="/${parts[0]}"], #content a[href="https://soundcloud.com/${parts[0]}"]`,
-  );
-  return {
-    title,
-    artist: artistLink?.textContent?.trim() ?? parts[0],
-  };
+  // 3. Bulletproof fallback from document.title (works even inside closed Shadow DOM!)
+  // Examples: "вредно by madk1d | Listen online for free on SoundCloud", "Stream German Flow by biz | ..."
+  const docTitle = document.title.replace(/^Stream\s+/i, '').split('|')[0].trim();
+  const byMatch = docTitle.match(/^(.+?)\s+by\s+(.+)$/i);
+  if (byMatch) {
+    return {
+      title: byMatch[1].trim(),
+      artist: byMatch[2].trim(),
+    };
+  }
+
+  return null;
 }
 
 export function readBottomPlayerMeta(): {

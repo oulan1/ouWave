@@ -98,12 +98,14 @@ describe('scoring engine', () => {
     expect(d3.muted).toBe(true);
   });
 
-  it('deduplicates artists sharing the same nickname in dashboard data', async () => {
+  it('deduplicates artists sharing the same nickname and returns tags leaderboard in dashboard data', async () => {
     await addWeight('weights_artists', '101', '2kizz', 4.5);
     await addWeight('weights_artists', '202', '2Kizz', 1.2);
+    await addWeight('weights_tags', 'phonk', 'phonk', 3.2);
     const dash = await getWaveDashboardData();
     const matches = dash.artistsTop.filter((a) => a.label.toLowerCase() === '2kizz');
     expect(matches).toHaveLength(1);
     expect(matches[0].weight).toBe(4.5);
+    expect(dash.tagsTop.some((t) => t.key === 'phonk' && t.weight === 3.2)).toBe(true);
   });
 });

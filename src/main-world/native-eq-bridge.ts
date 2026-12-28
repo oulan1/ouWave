@@ -16,11 +16,28 @@ export class NativeEqBridge {
   private skippedElements = new WeakSet<HTMLAudioElement>();
   private onStatus: (status: NativeEqStatus) => void;
   private onNativePlay: () => void;
+  private onPlayState?: (state: {
+    playing: boolean;
+    currentTime: number;
+    duration: number;
+    ended: boolean;
+  }) => void;
+  private boundTimeEls = new WeakSet<HTMLAudioElement>();
   private installed = false;
 
-  constructor(onStatus: (status: NativeEqStatus) => void, onNativePlay: () => void) {
+  constructor(
+    onStatus: (status: NativeEqStatus) => void,
+    onNativePlay: () => void,
+    onPlayState?: (state: {
+      playing: boolean;
+      currentTime: number;
+      duration: number;
+      ended: boolean;
+    }) => void,
+  ) {
     this.onStatus = onStatus;
     this.onNativePlay = onNativePlay;
+    this.onPlayState = onPlayState;
   }
 
   private setStatus(status: NativeEqStatus): void {
@@ -47,11 +64,33 @@ export class NativeEqBridge {
         this.getAttribute('data-ouwave-player') !== 'true'
       ) {
         self.knownElements.add(this);
+        self.bindPlayStateEvents(this);
         self.onNativePlay();
         void self.tryAttachIfSafe(this);
       }
       return origPlay.call(this);
     };
+  }
+
+  private bindPlayStateEvents(el: HTMLAudioElement): void {
+    if (this.boundTimeEls.has(el) || !this.onPlayState) return;
+    this.boundTimeEls.add(el);
+    let lastEmit = 0;
+    const emit = (ended: boolean, force = false) => {
+      const now = Date.now();
+      if (!force && now - lastEmit < 1000) return;
+      lastEmit = now;
+      this.onPlayState?.({
+        playing: !el.paused && !el.ended,
+        currentTime: Number.isFinite(el.currentTime) ? el.currentTime : 0,
+        duration: Number.isFinite(el.duration) ? el.duration : 0,
+        ended,
+      });
+    };
+    el.addEventListener('timeupdate', () => emit(false, false));
+    el.addEventListener('ended', () => emit(true, true));
+    el.addEventListener('pause', () => emit(false, true));
+    el.addEventListener('play', () => emit(false, true));
   }
 
   updateSettings(settings: EqualizerSettings): void {

@@ -79,6 +79,7 @@ function preserveWhitespace(original: string, translated: string): string {
 export class SoundCloudLocalizer {
   private enabled = false;
   private observer: MutationObserver | null = null;
+  private observedShadowRoots = new WeakSet<ShadowRoot>();
   private isFlushing = false;
 
   // Original text backups stored in WeakMap for instant lossless restore
@@ -165,8 +166,9 @@ export class SoundCloudLocalizer {
 
     if (root.nodeType === Node.ELEMENT_NODE) {
       const el = root as Element;
-      if (el.id === 'ouwave-wave-host' || el.id === 'ouwave-eq-host') return;
+      if (el.id === 'ouwave-wave-host' || el.id === 'ouwave-eq-host' || el.id === 'ouwave-karaoke-host') return;
       this.translateElementAttrs(el);
+      if (el.shadowRoot) this.attachShadowObserver(el.shadowRoot);
     }
 
     const walker = document.createTreeWalker(
@@ -179,12 +181,26 @@ export class SoundCloudLocalizer {
         this.translateTextNode(current as Text);
       } else if (current.nodeType === Node.ELEMENT_NODE) {
         const el = current as Element;
-        if (el.id !== 'ouwave-wave-host' && el.id !== 'ouwave-eq-host') {
+        if (el.id !== 'ouwave-wave-host' && el.id !== 'ouwave-eq-host' && el.id !== 'ouwave-karaoke-host') {
           this.translateElementAttrs(el);
+          if (el.shadowRoot) this.attachShadowObserver(el.shadowRoot);
         }
       }
       current = walker.nextNode();
     }
+  }
+
+  private attachShadowObserver(sr: ShadowRoot): void {
+    if (this.observedShadowRoots.has(sr) || !this.observer) return;
+    this.observedShadowRoots.add(sr);
+    this.observer.observe(sr, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: [...TRANSLATABLE_ATTRS],
+    });
+    this.processSubtree(sr);
   }
 
   private enable(): void {

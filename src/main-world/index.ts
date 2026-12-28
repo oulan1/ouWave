@@ -28,16 +28,27 @@ if (!window.__ouwaveMainInstalled) {
   const trimmer = new SourceBufferTrimmer();
   trimmer.install();
 
-  // 2. Passive session capture (client_id, OAuth, currentUser.id)
-  const sessionCapture = new SessionCapture((session) => {
-    postToContent({ type: 'SESSION_UPDATE', session });
-  });
+  // 2. Passive session capture (client_id, OAuth, currentUser.id, track metadata & native likes)
+  const sessionCapture = new SessionCapture(
+    (session) => {
+      postToContent({ type: 'SESSION_UPDATE', session });
+    },
+    {
+      onTracksSeen: (tracks) => {
+        postToContent({ type: 'SC_TRACKS_SEEN', tracks });
+      },
+      onNativeLike: (trackId, liked) => {
+        postToContent({ type: 'NATIVE_LIKE_EVENT', trackId, liked });
+      },
+    },
+  );
   sessionCapture.install();
 
-  // 3. Safe native player EQ bridge + mutual pause
+  // 3. Safe native player EQ bridge + mutual pause + passive play-state tracking
   const eqBridge = new NativeEqBridge(
     (status) => postToContent({ type: 'NATIVE_EQ_STATUS', status }),
     () => postToContent({ type: 'NATIVE_PLAYING' }),
+    (info) => postToContent({ type: 'NATIVE_PLAY_STATE', info }),
   );
   eqBridge.install();
 

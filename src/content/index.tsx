@@ -28,6 +28,7 @@ import {
   fetchCharts,
   fetchMe,
   fetchRelatedTracks,
+  fetchTrackById,
   fetchUserLikes,
   resolveTrackById,
   resolveTrackStream,
@@ -146,6 +147,16 @@ class OuWaveContentApp {
   private nativeKaraokeDuration = 0;
   private nativeTimeTimer: number | null = null;
   private trackPageSync: TrackPageSync;
+
+  // Passive background learning from regular SoundCloud playback & likes
+  private knownTracksById = new Map<number, ScTrack>();
+  private knownTracksByKey = new Map<string, ScTrack>();
+  private nativeLearnKey = '';
+  private nativeLearnTrack: ScTrack | null = null;
+  private nativeLearnListened = 0;
+  private nativeLearnDuration = 0;
+  private nativeLearnLastTick: number | null = null;
+  private nativeLearnFinalized = false;
 
   // Wave playback state
   private queue: ScTrack[] = [];
@@ -392,6 +403,37 @@ class OuWaveContentApp {
           if (this.karaokeOpen && this.karaokeTarget?.source === 'native') {
             this.renderKaraoke();
           }
+        }
+        break;
+      }
+      case 'SC_TRACKS_SEEN': {
+        const list = data.tracks as Partial<ScTrack>[];
+        if (Array.isArray(list)) {
+          for (const raw of list) {
+            if (typeof raw?.id !== 'number' || !raw.title || !raw.user?.id) continue;
+            const full = raw as ScTrack;
+            this.rememberSeenTrack(full);
+          }
+        }
+        break;
+      }
+      case 'NATIVE_LIKE_EVENT': {
+        const trackId = Number(data.trackId);
+        const liked = Boolean(data.liked);
+        if (Number.isFinite(trackId) && trackId > 0) {
+          void this.handleNativeLike(trackId, liked);
+        }
+        break;
+      }
+      case 'NATIVE_PLAY_STATE': {
+        const info = data.info as {
+          playing: boolean;
+          currentTime: number;
+          duration: number;
+          ended: boolean;
+        } | null;
+        if (info && !this.waveOwnsBottomBar) {
+          void this.handleNativePlayState(info);
         }
         break;
       }
@@ -1119,6 +1161,101 @@ class OuWaveContentApp {
       if (this.karaokeOpen && this.karaokeTarget?.source === 'native') {
         this.renderKaraoke();
       }
+    }
+  }
+
+  private rememberSeenTrack(track: ScTrack): void {
+    if (this.knownTracksById.size > 150) {
+      const oldestId = this.knownTracksById.keys().next().value;
+      if (oldestId !== undefined) this.knownTracksById.delete(oldestId);
+    }
+    this.knownTracksById.set(track.id, track);
+
+    const k = `${(track.user?.username ?? '').trim().toLowerCase()}|${track.title.trim().toLowerCase()}`;
+    if (k !== '|') {
+      if (this.knownTracksByKey.size > 150) {
+        const oldestKey = this.knownTracksByKey.keys().next().value;
+        if (oldestKey !== undefined) this.knownTracksByKey.delete(oldestKey);
+      }
+      this.knownTracksByKey.set(k, track);
+    }
+  }
+
+  private async handleNativeLike(trackId: number, liked: boolean): Promise<void> {
+    if (this.currentTrack?.id === trackId && this.waveOwnsBottomBar) return; // already scored
+    let track = this.knownTracksById.get(trackId) ?? null;
+    if (!track) {
+      track = await fetchTrackById(trackId, this.session);
+      if (track) this.rememberSeenTrack(track);
+    }
+    if (!track) return;
+    const delta = liked ? scoreLike() : scoreUnlike();
+    await this.applyTrackWeights(
+      track,
+      delta.artistDelta,
+      delta.genreTagDelta,
+      0,
+      delta.outcome,
+      { liked },
+    );
+  }
+
+  private async finalizeNativeLearnTrack(): Promise<void> {
+    if (!this.nativeLearnTrack || this.nativeLearnFinalized) return;
+    if (this.nativeLearnListened < 3) return; // ignore brief transient buffers
+    this.nativeLearnFinalized = true;
+    const delta = scorePlaybackEnd(this.nativeLearnListened, this.nativeLearnDuration || 180);
+    await this.applyTrackWeights(
+      this.nativeLearnTrack,
+      delta.artistDelta,
+      delta.genreTagDelta,
+      delta.cooldownMs,
+      delta.outcome,
+    );
+  }
+
+  private async handleNativePlayState(info: {
+    playing: boolean;
+    currentTime: number;
+    duration: number;
+    ended: boolean;
+  }): Promise<void> {
+    const meta = readBottomPlayerMeta();
+    if (!meta) return;
+    const key = `${meta.artist.trim().toLowerCase()}|${meta.title.trim().toLowerCase()}`;
+
+    if (key !== this.nativeLearnKey) {
+      // Previous native track ended/switched -> commit its learned weights!
+      await this.finalizeNativeLearnTrack();
+      this.nativeLearnKey = key;
+      this.nativeLearnListened = 0;
+      this.nativeLearnDuration = info.duration > 0 ? info.duration : 0;
+      this.nativeLearnLastTick = info.playing ? info.currentTime : null;
+      this.nativeLearnFinalized = false;
+
+      let matched = this.knownTracksByKey.get(key) ?? null;
+      if (!matched) {
+        // Fallback: match by track title alone if artist string differed (e.g. reupload)
+        for (const candidate of this.knownTracksById.values()) {
+          if (candidate.title.trim().toLowerCase() === meta.title.trim().toLowerCase()) {
+            matched = candidate;
+            break;
+          }
+        }
+      }
+      this.nativeLearnTrack = matched;
+    }
+
+    if (info.duration > 0) this.nativeLearnDuration = info.duration;
+
+    if (info.playing && this.nativeLearnLastTick !== null) {
+      const dt = info.currentTime - this.nativeLearnLastTick;
+      if (dt > 0 && dt < 4) this.nativeLearnListened += dt;
+    }
+    this.nativeLearnLastTick = info.playing ? info.currentTime : null;
+
+    if (info.ended) {
+      await this.finalizeNativeLearnTrack();
     }
   }
 

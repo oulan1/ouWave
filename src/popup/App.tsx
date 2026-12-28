@@ -13,7 +13,7 @@ import type {
   WeightRecord,
 } from '../shared/types';
 
-type TabId = 'genres' | 'artists' | 'mute';
+type TabId = 'genres' | 'artists' | 'tags' | 'mute';
 
 const REPO_URL = 'https://github.com/oulan1/ouWave';
 const WIN_UPDATE_CMD =
@@ -81,6 +81,8 @@ export function App() {
     genresBottom: [],
     artistsTop: [],
     artistsBottom: [],
+    tagsTop: [],
+    tagsBottom: [],
     mutedArtists: [],
     bannedTracks: [],
   });
@@ -197,6 +199,8 @@ export function App() {
       genresBottom: [],
       artistsTop: [],
       artistsBottom: [],
+      tagsTop: [],
+      tagsBottom: [],
       mutedArtists: [],
       bannedTracks: [],
     });
@@ -354,6 +358,13 @@ export function App() {
           </button>
           <button
             type="button"
+            class={`pp-tab ${activeTab === 'tags' ? 'active' : ''}`}
+            onClick={() => setActiveTab('tags')}
+          >
+            Теги
+          </button>
+          <button
+            type="button"
             class={`pp-tab ${activeTab === 'mute' ? 'active' : ''}`}
             onClick={() => setActiveTab('mute')}
           >
@@ -378,6 +389,24 @@ export function App() {
               <ScoreSection title="Антитоп-10 артистов" items={dashboard.artistsBottom} kind="neg" />
               {dashboard.artistsTop.length === 0 && dashboard.artistsBottom.length === 0 && (
                 <div class="pp-empty">Пока нет оценок артистов. Ставьте лайки или пропускайте треки.</div>
+              )}
+            </>
+          )}
+
+          {activeTab === 'tags' && (
+            <>
+              <ScoreSection
+                title="Топ-10 тегов"
+                items={dashboard.tagsTop.map((t) => ({ ...t, label: `#${t.label || t.key}` }))}
+                kind="pos"
+              />
+              <ScoreSection
+                title="Антитоп-10 тегов"
+                items={dashboard.tagsBottom.map((t) => ({ ...t, label: `#${t.label || t.key}` }))}
+                kind="neg"
+              />
+              {dashboard.tagsTop.length === 0 && dashboard.tagsBottom.length === 0 && (
+                <div class="pp-empty">Пока нет тегов. Послушайте несколько треков на SoundCloud.</div>
               )}
             </>
           )}

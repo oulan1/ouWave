@@ -406,13 +406,20 @@ export async function loadScoringState(): Promise<ScScoringState> {
 export async function getWaveDashboardData(): Promise<WaveDashboardData> {
   const db = await openDatabase();
   const tx = db.transaction(
-    [STORES.weightsGenres, STORES.weightsArtists, STORES.mutedArtists, STORES.bannedTracks],
+    [
+      STORES.weightsGenres,
+      STORES.weightsArtists,
+      STORES.weightsTags,
+      STORES.mutedArtists,
+      STORES.bannedTracks,
+    ],
     'readonly',
   );
 
-  const [genres, artists, muted, banned] = await Promise.all([
+  const [genres, artists, tags, muted, banned] = await Promise.all([
     reqToPromise<WeightRecord[]>(tx.objectStore(STORES.weightsGenres).getAll()),
     reqToPromise<WeightRecord[]>(tx.objectStore(STORES.weightsArtists).getAll()),
+    reqToPromise<WeightRecord[]>(tx.objectStore(STORES.weightsTags).getAll()),
     reqToPromise<MutedArtistRecord[]>(tx.objectStore(STORES.mutedArtists).getAll()),
     reqToPromise<BannedTrackRecord[]>(tx.objectStore(STORES.bannedTracks).getAll()),
   ]);
@@ -439,6 +446,8 @@ export async function getWaveDashboardData(): Promise<WaveDashboardData> {
     genresBottom: cleanGenres.filter((g) => g.weight < 0).sort(sortAsc).slice(0, 10),
     artistsTop: uniqueArtists.filter((a) => a.weight > 0).sort(sortDesc).slice(0, 10),
     artistsBottom: uniqueArtists.filter((a) => a.weight < 0).sort(sortAsc).slice(0, 10),
+    tagsTop: tags.filter((t) => t.weight > 0).sort(sortDesc).slice(0, 10),
+    tagsBottom: tags.filter((t) => t.weight < 0).sort(sortAsc).slice(0, 10),
     mutedArtists: muted.filter((m) => m.muted).sort((a, b) => (b.mutedAt ?? 0) - (a.mutedAt ?? 0)),
     bannedTracks: banned.sort((a, b) => b.bannedAt - a.bannedAt),
   };

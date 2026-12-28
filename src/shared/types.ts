@@ -203,6 +203,8 @@ export interface WaveDashboardData {
   genresBottom: WeightRecord[];
   artistsTop: WeightRecord[];
   artistsBottom: WeightRecord[];
+  tagsTop: WeightRecord[];
+  tagsBottom: WeightRecord[];
   mutedArtists: MutedArtistRecord[];
   bannedTracks: BannedTrackRecord[];
 }
