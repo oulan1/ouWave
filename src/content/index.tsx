@@ -67,6 +67,7 @@ import {
 import { fetchLrclibLyrics, findActiveLyricIndex, type ParsedLyrics } from '../shared/lyrics';
 import { SoundCloudAdBlocker } from './ad-blocker';
 import { DomOptimizer } from './dom-optimizer';
+import { SupporterBadges } from './supporter-badges';
 import { SettingsEqualizer } from './eq/SettingsEqualizer';
 import eqCss from './eq/eq.css';
 import { KaraokeOverlay } from './lyrics/KaraokeOverlay';
@@ -128,6 +129,7 @@ class OuWaveContentApp {
 
   private domOptimizer = new DomOptimizer();
   private adBlocker = new SoundCloudAdBlocker();
+  private supporterBadges = new SupporterBadges();
   private pipPlayer: PipMiniPlayer;
   private audioFx: WaveAudioFx = { ...DEFAULT_WAVE_FX };
   private player: WaveAudioPlayer | null = null;
@@ -312,6 +314,7 @@ class OuWaveContentApp {
     this.eqSettings = stored.equalizer;
     this.domOptimizer.setEnabled(stored.ramOptimizationEnabled);
     this.adBlocker.setEnabled(stored.adBlockEnabled);
+    this.supporterBadges.start();
     this.postToMain({ type: 'SET_RAM_OPT', enabled: stored.ramOptimizationEnabled });
     this.postToMain({ type: 'SET_EQ_SETTINGS', settings: this.eqSettings });
 
@@ -577,6 +580,17 @@ class OuWaveContentApp {
 
     if (msg.type === 'UNBAN_TRACK') {
       await unbanTrack(msg.trackId);
+      return { ok: true };
+    }
+
+    if (msg.type === 'NAVIGATE_SC') {
+      try {
+        history.pushState({}, '', msg.path);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        this.syncMounts();
+      } catch {
+        location.href = msg.path;
+      }
       return { ok: true };
     }
 

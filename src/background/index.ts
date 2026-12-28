@@ -72,11 +72,22 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse
     chrome.tabs
       .query({ url: 'https://soundcloud.com/*' })
       .then(async (tabs) => {
-        const existing = tabs.find((t) => t.url?.includes('/settings'));
-        if (existing?.id) {
-          await chrome.tabs.update(existing.id, { active: true });
-          if (existing.windowId) {
-            await chrome.windows.update(existing.windowId, { focused: true });
+        // Never open a new tab if any SoundCloud tab is already open — navigate in-place!
+        const activeSc = tabs.find((t) => t.active && t.id) ?? tabs.find((t) => t.id);
+        if (activeSc?.id) {
+          await chrome.tabs.update(activeSc.id, { active: true });
+          if (activeSc.windowId) {
+            await chrome.windows.update(activeSc.windowId, { focused: true });
+          }
+          if (!activeSc.url?.includes('/settings')) {
+            try {
+              await chrome.tabs.sendMessage(activeSc.id, {
+                type: 'NAVIGATE_SC',
+                path: '/settings',
+              });
+            } catch {
+              await chrome.tabs.update(activeSc.id, { url: SC_SETTINGS_URL, active: true });
+            }
           }
         } else {
           await chrome.tabs.create({ url: SC_SETTINGS_URL });

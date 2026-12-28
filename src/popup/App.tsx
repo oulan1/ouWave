@@ -197,6 +197,7 @@ export function App() {
 
   const handleOpenSettings = () => {
     chrome.runtime.sendMessage({ type: 'OPEN_SC_SETTINGS' }).catch(() => {});
+    window.close();
   };
 
   const handlePerformUpdate = () => {
@@ -245,6 +246,29 @@ export function App() {
   };
 
   const showUpdateButton = Boolean(updateCache?.hasUpdate && updateCache.latestVersion);
+
+  // Minimal view when SoundCloud is not open: ONLY logo + "Открыть SoundCloud" button!
+  if (scOpen === false) {
+    return (
+      <div class="pp-root" style="min-height:auto;padding:22px 18px;gap:16px;">
+        <header class="pp-header" style="justify-content:center;">
+          <div class="pp-brand">
+            <img class="pp-logo" src="icons/icon-48.png" alt="ouWave" />
+            <div>
+              <h1 class="pp-title">ouWave</h1>
+              <div class="pp-sub">Моя волна для SoundCloud</div>
+            </div>
+          </div>
+        </header>
+        <button type="button" class="pp-open-sc-btn" onClick={handleOpenSoundCloud}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M8 5v14l11-7z" />
+          </svg>
+          <span>Открыть SoundCloud</span>
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div class="pp-root">
@@ -304,16 +328,6 @@ export function App() {
           </div>
         </div>
       </header>
-
-      {/* Open SoundCloud CTA when no SC tab is open */}
-      {scOpen === false && (
-        <button type="button" class="pp-open-sc-btn" onClick={handleOpenSoundCloud}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M8 5v14l11-7z" />
-          </svg>
-          <span>Открыть SoundCloud</span>
-        </button>
-      )}
 
       {/* Quick toggles */}
       <section class="pp-card">
