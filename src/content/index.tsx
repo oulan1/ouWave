@@ -34,7 +34,12 @@ import {
 import { parseTrackTags } from '../shared/filters';
 import { ACTIVITY_PROFILE, isDisplayableGenre, normalizeGenre } from '../shared/genres';
 import { HotHistoryCache } from '../shared/lru-history';
-import { buildWaveQueue } from '../shared/recommender';
+import {
+  buildWaveQueue,
+  createEmptySessionContext,
+  recordSessionFeedback,
+  type SessionContext,
+} from '../shared/recommender';
 import {
   addTrackToPlaylistRemote,
   fetchCharts,
@@ -51,6 +56,7 @@ import {
   upgradeArtworkUrl,
 } from '../shared/sc-api';
 import {
+  scoreAddToPlaylist,
   scoreColdStart,
   scoreDislike,
   scoreLike,
@@ -134,7 +140,10 @@ function detectSiteFontFamily(): string {
 class OuWaveContentApp {
   private theme: SiteTheme = 'dark';
   private eqSettings: EqualizerSettings = DEFAULT_EQ_SETTINGS;
-  private tasteOnlyMode = false;
+  private tasteOnlyMode = true;
+  private sessionContext: SessionContext = createEmptySessionContext();
+  private lastSkippedGenre = '';
+  private consecutiveGenreSkips = 0;
   private defaultPlaylistId: number | null = null;
   private defaultPlaylistTitle = '';
   private addedPlaylistTrackId: number | null = null;
@@ -674,6 +683,9 @@ class OuWaveContentApp {
     if (msg.type === 'RESET_WAVE') {
       await resetAllWaveData({ preserveBaseline: true });
       clearArtworkMemoryCache();
+      this.sessionContext = createEmptySessionContext();
+      this.lastSkippedGenre = '';
+      this.consecutiveGenreSkips = 0;
       this.hotCache.clear();
       this.queue = [];
       this.recentPlayed = [];
@@ -822,6 +834,7 @@ class OuWaveContentApp {
     }
 
     const tasks: Promise<ScTrack[]>[] = [];
+    const relatedTasks: Promise<ScTrack[]>[] = [];
 
     // Priority source: /related from current track + diverse sample of liked & playlist tracks
     const allSeedIds = [
@@ -837,7 +850,7 @@ class OuWaveContentApp {
       chosenSeeds.push(id);
     }
     for (const seedId of chosenSeeds) {
-      tasks.push(fetchRelatedTracks(seedId, this.session, 30, signal));
+      relatedTasks.push(fetchRelatedTracks(seedId, this.session, 30, signal));
     }
 
     // Direct liked tracks boost in 'favorite' mode
@@ -881,8 +894,17 @@ class OuWaveContentApp {
       }
     }
 
-    const results = await Promise.all(tasks);
-    for (const list of results) candidates.push(...list);
+    const [relatedResults, otherResults] = await Promise.all([
+      Promise.all(relatedTasks),
+      Promise.all(tasks),
+    ]);
+    for (const list of relatedResults) {
+      for (const t of list) {
+        this.sessionContext.relatedTrackIds.add(t.id);
+      }
+      candidates.push(...list);
+    }
+    for (const list of otherResults) candidates.push(...list);
 
     // Safety fallback only if taste seeds + genre charts yielded almost nothing
     if (candidates.length < 12 && this.filters.genres.length === 0) {
@@ -906,6 +928,7 @@ class OuWaveContentApp {
       currentUserId: this.session.currentUser?.id ?? null,
       filters: this.filters,
       state,
+      sessionContext: this.sessionContext,
       recentTracks: recent,
       queueSize: 25,
     });
@@ -927,7 +950,7 @@ class OuWaveContentApp {
     artistDelta: number,
     genreTagDelta: number,
     cooldownMs = 0,
-    outcome?: 'finished' | 'skip_early' | 'skip_mid' | 'skip_late' | 'dislike' | 'like',
+    outcome?: 'finished' | 'engaged' | 'skip_early' | 'skip_mid' | 'skip_late' | 'dislike' | 'like',
     extra?: { liked?: boolean; disliked?: boolean },
   ): Promise<void> {
     const genre = normalizeGenre(track.genre, track.tag_list);
@@ -959,41 +982,80 @@ class OuWaveContentApp {
   private async finalizeCurrentTrackScoring(): Promise<void> {
     if (!this.currentTrack || !this.player) return;
     const stats = this.player.getListenedStats();
-    // In taste-only mode, ONLY explicit Like (👍) / Dislike (👎) buttons modify weights!
-    if (!this.tasteOnlyMode) {
-      const delta = scorePlaybackEnd(stats.listenedSeconds, stats.durationSeconds);
-      if (delta.artistDelta !== 0 || delta.genreTagDelta !== 0 || delta.cooldownMs > 0) {
-        await this.applyTrackWeights(
-          this.currentTrack,
-          delta.artistDelta,
-          delta.genreTagDelta,
-          delta.cooldownMs,
-          delta.outcome,
-        );
+    const delta = scorePlaybackEnd(stats.listenedSeconds, stats.durationSeconds);
+    const genre = normalizeGenre(this.currentTrack.genre, this.currentTrack.tag_list);
+
+    // Positive implicit signals (50%+ engaged / 80%+ full listen) ALWAYS train local taste;
+    // short skips (<50%) give 0 permanent penalty and only steer the current session mood!
+    if (delta.artistDelta > 0 || delta.genreTagDelta > 0 || delta.cooldownMs > 0) {
+      await this.applyTrackWeights(
+        this.currentTrack,
+        delta.artistDelta,
+        delta.genreTagDelta,
+        delta.cooldownMs,
+        delta.outcome,
+      );
+      this.consecutiveGenreSkips = 0;
+      this.lastSkippedGenre = '';
+      if (delta.outcome === 'finished' || delta.outcome === 'engaged') {
+        recordSessionFeedback(this.sessionContext, this.currentTrack, delta.outcome);
+      }
+    } else if (!this.currentLiked && (delta.outcome === 'skip_early' || delta.outcome === 'skip_mid')) {
+      recordSessionFeedback(this.sessionContext, this.currentTrack, delta.outcome);
+      if (genre && genre === this.lastSkippedGenre) {
+        this.consecutiveGenreSkips += 1;
+      } else {
+        this.lastSkippedGenre = genre;
+        this.consecutiveGenreSkips = genre ? 1 : 0;
+      }
+      // Instant Yandex-style session pivot: after 2 consecutive skips of a genre, re-rank queue now
+      if (this.consecutiveGenreSkips >= 2 && this.queue.length >= 2) {
+        const state = await loadScoringState();
+        this.queue = buildWaveQueue({
+          candidates: this.queue,
+          currentUserId: this.session.currentUser?.id ?? null,
+          filters: this.filters,
+          state,
+          sessionContext: this.sessionContext,
+          recentTracks: this.recentPlayed.slice(-12),
+          queueSize: this.queue.length,
+        });
+        this.consecutiveGenreSkips = 0;
       }
     }
+
     await recordListenEvent({
       seconds: stats.listenedSeconds,
       artist: this.currentTrack.user?.username ?? '',
-      genre: normalizeGenre(this.currentTrack.genre, this.currentTrack.tag_list),
+      genre,
       source: 'wave',
     });
   }
 
   private async handleSeekBack(deltaSeconds: number): Promise<void> {
-    if (this.tasteOnlyMode || !this.currentTrack) return;
+    if (!this.currentTrack) return;
     const delta = scoreSeekBack(deltaSeconds, this.rewardedSeekOrReplay);
     if (delta.artistDelta === 0 && delta.genreTagDelta === 0) return;
     this.rewardedSeekOrReplay = true;
     await this.applyTrackWeights(this.currentTrack, delta.artistDelta, delta.genreTagDelta);
+    recordSessionFeedback(this.sessionContext, this.currentTrack, 'replay');
   }
 
   private async handleTrackFinished(): Promise<void> {
     if (this.currentTrack) {
-      if (!this.tasteOnlyMode) {
-        await this.applyTrackWeights(this.currentTrack, 2, 1, 48 * 60 * 60 * 1000, 'finished');
-      }
       const st = this.player?.getListenedStats();
+      const dur = st?.durationSeconds || this.currentTrack.duration / 1000 || 180;
+      const fin = scorePlaybackEnd(dur, dur);
+      await this.applyTrackWeights(
+        this.currentTrack,
+        fin.artistDelta,
+        fin.genreTagDelta,
+        fin.cooldownMs,
+        fin.outcome,
+      );
+      this.consecutiveGenreSkips = 0;
+      this.lastSkippedGenre = '';
+      recordSessionFeedback(this.sessionContext, this.currentTrack, 'finished');
       await recordListenEvent({
         seconds: st?.listenedSeconds ?? this.currentTrack.duration / 1000,
         artist: this.currentTrack.user?.username ?? '',
@@ -1147,12 +1209,11 @@ class OuWaveContentApp {
   private async playPrevious(): Promise<void> {
     if (this.player && this.player.audio.currentTime > 5) {
       this.player.seekTo(0);
-      if (!this.tasteOnlyMode) {
-        const d = scoreReplay(this.rewardedSeekOrReplay);
-        if (d.artistDelta > 0 && this.currentTrack) {
-          this.rewardedSeekOrReplay = true;
-          await this.applyTrackWeights(this.currentTrack, d.artistDelta, d.genreTagDelta);
-        }
+      const d = scoreReplay(this.rewardedSeekOrReplay);
+      if (d.artistDelta > 0 && this.currentTrack) {
+        this.rewardedSeekOrReplay = true;
+        await this.applyTrackWeights(this.currentTrack, d.artistDelta, d.genreTagDelta);
+        recordSessionFeedback(this.sessionContext, this.currentTrack, 'replay');
       }
       return;
     }
@@ -1200,6 +1261,11 @@ class OuWaveContentApp {
       delta.outcome,
       { liked: nextLiked },
     );
+    if (nextLiked) {
+      this.consecutiveGenreSkips = 0;
+      this.lastSkippedGenre = '';
+      recordSessionFeedback(this.sessionContext, this.currentTrack, 'like');
+    }
     if (this.tasteOnlyMode) {
       this.showStatus(
         nextLiked
@@ -1235,6 +1301,17 @@ class OuWaveContentApp {
       this.addedPlaylistTrackId = null;
       this.renderWave();
     }, 2400);
+    if (!res.alreadyExists) {
+      const addDelta = scoreAddToPlaylist();
+      await this.applyTrackWeights(
+        track,
+        addDelta.artistDelta,
+        addDelta.genreTagDelta,
+        0,
+        addDelta.outcome,
+      );
+      recordSessionFeedback(this.sessionContext, track, 'like');
+    }
     const label = this.defaultPlaylistTitle ? `«${this.defaultPlaylistTitle}»` : 'плейлист';
     this.showStatus(res.alreadyExists ? `Уже в ${label}` : `Добавлено в ${label}`, 2600);
   }
@@ -1254,6 +1331,7 @@ class OuWaveContentApp {
       artistId: track.user_id,
       bannedAt: Date.now(),
     });
+    recordSessionFeedback(this.sessionContext, track, 'dislike');
     const muteRes = await recordArtistDislike(track.user_id, track.user?.username ?? '', 3);
 
     this.showStatus(
@@ -1267,6 +1345,10 @@ class OuWaveContentApp {
 
   private async handleChangeFilters(next: WaveFilters): Promise<void> {
     this.filters = next;
+    // Reset temporary session skip bias when user changes mood/genre/activity
+    this.sessionContext = createEmptySessionContext();
+    this.lastSkippedGenre = '';
+    this.consecutiveGenreSkips = 0;
     await saveWaveFilters(next);
     this.renderWave();
     // Rebuild queue on the fly WITHOUT interrupting current track!
@@ -1557,18 +1639,16 @@ class OuWaveContentApp {
     if (!this.nativeLearnTrack || this.nativeLearnFinalized) return;
     if (this.nativeLearnListened < 3) return; // ignore brief transient buffers
     this.nativeLearnFinalized = true;
-    if (!this.tasteOnlyMode) {
-      const delta = scorePlaybackEnd(this.nativeLearnListened, this.nativeLearnDuration || 180);
-      if (delta.artistDelta !== 0 || delta.genreTagDelta !== 0 || delta.cooldownMs > 0) {
-        // Passive non-Wave listens carry 0.5x weight
-        await this.applyTrackWeights(
-          this.nativeLearnTrack,
-          delta.artistDelta * 0.5,
-          delta.genreTagDelta * 0.5,
-          delta.cooldownMs,
-          delta.outcome,
-        );
-      }
+    const delta = scorePlaybackEnd(this.nativeLearnListened, this.nativeLearnDuration || 180);
+    if (delta.artistDelta > 0 || delta.genreTagDelta > 0 || delta.cooldownMs > 0) {
+      // Passive non-Wave positive listens carry 0.5x weight; short listens never subtract
+      await this.applyTrackWeights(
+        this.nativeLearnTrack,
+        delta.artistDelta * 0.5,
+        delta.genreTagDelta * 0.5,
+        delta.cooldownMs,
+        delta.outcome,
+      );
     }
     await recordListenEvent({
       seconds: this.nativeLearnListened,

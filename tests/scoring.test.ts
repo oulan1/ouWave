@@ -11,7 +11,9 @@ import {
   resetDbConnectionForTests,
 } from '../src/shared/db';
 import {
+  COOLDOWN_ENGAGED_MS,
   COOLDOWN_FINISHED_MS,
+  scoreAddToPlaylist,
   scoreColdStart,
   scoreDislike,
   scoreLike,
@@ -49,18 +51,18 @@ describe('scoring engine', () => {
     expect(scoreReplay(false)).toMatchObject({ artistDelta: 3, genreTagDelta: 2 });
   });
 
-  it('scores playback endings and skip brackets accurately', () => {
+  it('scores playback endings with Yandex-style Listen+ (>=50%) and full listen (>=80%) without penalizing short skips', () => {
     expect(scorePlaybackEnd(180, 200)).toMatchObject({
-      artistDelta: 2,
-      genreTagDelta: 1,
+      artistDelta: 2.5,
+      genreTagDelta: 1.5,
       cooldownMs: COOLDOWN_FINISHED_MS,
       outcome: 'finished',
     });
     expect(scorePlaybackEnd(120, 200)).toMatchObject({
-      artistDelta: 0,
-      genreTagDelta: 0,
-      cooldownMs: 0,
-      outcome: 'skip_late',
+      artistDelta: 0.75,
+      genreTagDelta: 0.5,
+      cooldownMs: COOLDOWN_ENGAGED_MS,
+      outcome: 'engaged',
     });
     expect(scorePlaybackEnd(40, 200)).toMatchObject({
       artistDelta: 0,
@@ -73,6 +75,11 @@ describe('scoring engine', () => {
       genreTagDelta: 0,
       cooldownMs: 0,
       outcome: 'skip_early',
+    });
+    expect(scoreAddToPlaylist()).toMatchObject({
+      artistDelta: 4,
+      genreTagDelta: 2.5,
+      outcome: 'like',
     });
   });
 

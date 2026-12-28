@@ -39,17 +39,38 @@ export function sanitizeEqSettings(raw?: Partial<EqualizerSettings> | null): Equ
   };
 }
 
+const TASTE_ONLY_MIGRATION_KEY = 'ouwave_taste_only_default_v35';
+
 export async function getStorageValues(): Promise<ExtensionSettings> {
   const raw = await chrome.storage.local.get([
     STORAGE_KEYS.localizerEnabled,
     STORAGE_KEYS.ramOptimizationEnabled,
     STORAGE_KEYS.adBlockEnabled,
     STORAGE_KEYS.tasteOnlyMode,
+    TASTE_ONLY_MIGRATION_KEY,
     STORAGE_KEYS.defaultPlaylistId,
     STORAGE_KEYS.defaultPlaylistTitle,
     STORAGE_KEYS.equalizer,
     STORAGE_KEYS.updateCache,
   ]);
+
+  let tasteOnlyMode: boolean;
+  if (raw[TASTE_ONLY_MIGRATION_KEY] !== true) {
+    tasteOnlyMode = true;
+    try {
+      await chrome.storage.local.set({
+        [STORAGE_KEYS.tasteOnlyMode]: true,
+        [TASTE_ONLY_MIGRATION_KEY]: true,
+      });
+    } catch {
+      // ignore read-only storage mocks
+    }
+  } else {
+    tasteOnlyMode =
+      typeof raw[STORAGE_KEYS.tasteOnlyMode] === 'boolean'
+        ? raw[STORAGE_KEYS.tasteOnlyMode]
+        : true; // ON by default
+  }
 
   return {
     localizerEnabled:
@@ -64,10 +85,7 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
       typeof raw[STORAGE_KEYS.adBlockEnabled] === 'boolean'
         ? raw[STORAGE_KEYS.adBlockEnabled]
         : true,
-    tasteOnlyMode:
-      typeof raw[STORAGE_KEYS.tasteOnlyMode] === 'boolean'
-        ? raw[STORAGE_KEYS.tasteOnlyMode]
-        : false,
+    tasteOnlyMode,
     defaultPlaylistId:
       typeof raw[STORAGE_KEYS.defaultPlaylistId] === 'number'
         ? raw[STORAGE_KEYS.defaultPlaylistId]

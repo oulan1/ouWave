@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildWaveQueue } from '../src/shared/recommender';
+import {
+  buildWaveQueue,
+  createEmptySessionContext,
+  recordSessionFeedback,
+  scoreCandidateTrack,
+} from '../src/shared/recommender';
 import {
   DEFAULT_WAVE_FILTERS,
   type ScScoringState,
@@ -88,5 +93,60 @@ describe('recommender anti-looping', () => {
       const g2 = queue[i].genre;
       expect(g0 === g1 && g1 === g2).toBe(false);
     }
+  });
+
+  it('pivots away from skipped genres within the current session without altering permanent weights', () => {
+    const techno = makeTrack(101, 10, 'Techno');
+    const ambient = makeTrack(102, 20, 'Ambient');
+    const state: ScScoringState = {
+      artistWeights: new Map(),
+      genreWeights: new Map([
+        ['Techno', 2],
+        ['Ambient', 2],
+      ]),
+      tagWeights: new Map(),
+      trackHistory: new Map(),
+      bannedTrackIds: new Set(),
+      mutedArtistIds: new Set(),
+      likedTrackIds: new Set(),
+      sessionHistoryTrackIds: new Set(),
+    };
+    const ctx = createEmptySessionContext();
+    recordSessionFeedback(ctx, techno, 'skip_early');
+    recordSessionFeedback(ctx, techno, 'skip_mid');
+    recordSessionFeedback(ctx, ambient, 'finished');
+
+    const technoScore = scoreCandidateTrack(techno, state, DEFAULT_WAVE_FILTERS, ctx);
+    const ambientScore = scoreCandidateTrack(ambient, state, DEFAULT_WAVE_FILTERS, ctx);
+
+    expect(ambientScore).toBeGreaterThan(technoScore);
+    // Permanent weights untouched!
+    expect(state.genreWeights.get('Techno')).toBe(2);
+    expect(state.genreWeights.get('Ambient')).toBe(2);
+  });
+
+  it('boosts /related tracks, fresh releases, and unfamiliar artists in liked genres', () => {
+    const now = Date.parse('2026-12-29T00:00:00Z');
+    const chartOld = { ...makeTrack(201, 50, 'Indie'), created_at: '2024-01-01T00:00:00Z' };
+    const relatedFresh = {
+      ...makeTrack(202, 51, 'Indie'),
+      created_at: '2026-12-15T00:00:00Z',
+    };
+    const state: ScScoringState = {
+      artistWeights: new Map([[50, 0]]),
+      genreWeights: new Map([['Indie', 4]]),
+      tagWeights: new Map(),
+      trackHistory: new Map(),
+      bannedTrackIds: new Set(),
+      mutedArtistIds: new Set(),
+      likedTrackIds: new Set(),
+      sessionHistoryTrackIds: new Set(),
+    };
+    const ctx = createEmptySessionContext();
+    ctx.relatedTrackIds.add(202);
+
+    const oldScore = scoreCandidateTrack(chartOld, state, DEFAULT_WAVE_FILTERS, ctx, now);
+    const freshScore = scoreCandidateTrack(relatedFresh, state, DEFAULT_WAVE_FILTERS, ctx, now);
+    expect(freshScore).toBeGreaterThan(oldScore + 1.0);
   });
 });

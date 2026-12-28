@@ -2,6 +2,75 @@ import { ACTIVITY_PROFILE, ADJACENT_GENRES, normalizeGenre } from './genres';
 import { filterCandidates, parseTrackTags } from './filters';
 import type { ScScoringState, ScTrack, WaveFilters } from './types';
 
+export interface SessionContext {
+  /** Temporary in-session skip counts (skip = "not right now", NOT permanent dislike). */
+  skippedGenres: Map<string, number>;
+  skippedArtists: Map<number, number>;
+  /** Short-term momentum from likes / completions / repeats in current session. */
+  momentumGenres: Map<string, number>;
+  momentumTags: Map<string, number>;
+  /** Tracks sourced directly from /related of user's tastes or current track. */
+  relatedTrackIds: Set<number>;
+}
+
+export function createEmptySessionContext(): SessionContext {
+  return {
+    skippedGenres: new Map(),
+    skippedArtists: new Map(),
+    momentumGenres: new Map(),
+    momentumTags: new Map(),
+    relatedTrackIds: new Set(),
+  };
+}
+
+export function recordSessionFeedback(
+  ctx: SessionContext,
+  track: ScTrack,
+  outcome: 'like' | 'finished' | 'engaged' | 'replay' | 'skip_mid' | 'skip_early' | 'dislike',
+): void {
+  const genre = normalizeGenre(track.genre, track.tag_list);
+  const tags = parseTrackTags(track.tag_list).slice(0, 5);
+
+  if (outcome === 'skip_early' || outcome === 'skip_mid') {
+    if (genre) {
+      ctx.skippedGenres.set(genre, Math.min(4, (ctx.skippedGenres.get(genre) ?? 0) + 1));
+      const mom = (ctx.momentumGenres.get(genre) ?? 0) - 0.5;
+      if (mom <= 0) ctx.momentumGenres.delete(genre);
+      else ctx.momentumGenres.set(genre, mom);
+    }
+    ctx.skippedArtists.set(
+      track.user_id,
+      Math.min(3, (ctx.skippedArtists.get(track.user_id) ?? 0) + 1),
+    );
+    return;
+  }
+
+  if (outcome === 'dislike') {
+    if (genre) {
+      ctx.skippedGenres.set(genre, Math.min(4, (ctx.skippedGenres.get(genre) ?? 0) + 1.5));
+      ctx.momentumGenres.delete(genre);
+    }
+    ctx.skippedArtists.set(
+      track.user_id,
+      Math.min(3, (ctx.skippedArtists.get(track.user_id) ?? 0) + 2),
+    );
+    return;
+  }
+
+  // Positive signal: clear temporary skip bias and ride the vibe
+  ctx.skippedArtists.delete(track.user_id);
+  const boost = outcome === 'like' ? 1.2 : outcome === 'finished' ? 0.85 : outcome === 'replay' ? 0.95 : 0.4;
+  if (genre) {
+    const prevSkip = (ctx.skippedGenres.get(genre) ?? 0) - 1;
+    if (prevSkip <= 0) ctx.skippedGenres.delete(genre);
+    else ctx.skippedGenres.set(genre, prevSkip);
+    ctx.momentumGenres.set(genre, Math.min(3, (ctx.momentumGenres.get(genre) ?? 0) + boost));
+  }
+  for (const tag of tags) {
+    ctx.momentumTags.set(tag, Math.min(2.5, (ctx.momentumTags.get(tag) ?? 0) + boost * 0.5));
+  }
+}
+
 export function compressWeight(w: number): number {
   return Math.sign(w) * Math.log1p(Math.abs(w));
 }
@@ -10,6 +79,8 @@ export function scoreCandidateTrack(
   track: ScTrack,
   state: ScScoringState,
   filters: WaveFilters,
+  session?: SessionContext,
+  now = Date.now(),
 ): number {
   const artistW = compressWeight(state.artistWeights.get(track.user_id) ?? 0);
   const genre = normalizeGenre(track.genre, track.tag_list);
@@ -24,10 +95,61 @@ export function scoreCandidateTrack(
 
   let score = artistW * 1.35 + genreW * 1.0 + tagW * 0.65;
 
-  // Mood bias
+  // Mood bias & general quality prior
   const plays = track.playback_count ?? 0;
   const likes = track.likes_count ?? 0;
   const engagement = plays > 0 ? likes / plays : 0;
+
+  // Soft quality prior in all moods (rewards tracks listeners genuinely like)
+  if (plays >= 200 && engagement > 0) {
+    score += Math.min(0.6, engagement * 4);
+  }
+
+  // Freshness nudge (exponential decay over ~90 days, Yandex freshness factor)
+  if (track.created_at) {
+    const ts = Date.parse(track.created_at);
+    if (Number.isFinite(ts) && ts <= now) {
+      const ageDays = (now - ts) / (24 * 60 * 60 * 1000);
+      if (ageDays <= 180) {
+        score += 0.35 * Math.exp(-ageDays / 90);
+      }
+    }
+  }
+
+  // Organic /related candidate lift over generic charts
+  if (session?.relatedTrackIds?.has(track.id)) {
+    score += 0.7;
+  }
+
+  // Serendipity bridge: unfamiliar artist inside a genre the user already enjoys
+  if (
+    (filters.mood === 'default' || filters.mood === 'unfamiliar') &&
+    !state.artistWeights.has(track.user_id) &&
+    genreW > 0
+  ) {
+    score += 0.55;
+  }
+
+  // Short-term session momentum & temporary skip pivot (no permanent weight loss!)
+  if (session) {
+    if (genre) {
+      const momG = session.momentumGenres.get(genre) ?? 0;
+      if (momG > 0) score += Math.min(1.8, momG * 0.65);
+      if (filters.genres.length !== 1) {
+        const skipG = session.skippedGenres.get(genre) ?? 0;
+        if (skipG > 0) score -= Math.min(3.2, skipG * 1.15);
+      }
+    }
+    const skipA = session.skippedArtists.get(track.user_id) ?? 0;
+    if (skipA > 0) score -= Math.min(3.0, skipA * 1.5);
+    if (tags.length > 0) {
+      let momTag = 0;
+      for (const t of tags.slice(0, 5)) {
+        momTag += session.momentumTags.get(t) ?? 0;
+      }
+      if (momTag > 0) score += Math.min(0.9, momTag * 0.3);
+    }
+  }
 
   if (filters.mood === 'favorite') {
     if (state.likedTrackIds.has(track.id)) score += 2.2;
@@ -79,6 +201,7 @@ export interface QueueBuildOptions {
   currentUserId: number | null;
   filters: WaveFilters;
   state: ScScoringState;
+  sessionContext?: SessionContext;
   recentTracks?: { artistId: number; genre: string; trackId: number }[];
   queueSize?: number;
   noveltyRatio?: number;
@@ -164,7 +287,7 @@ export function buildWaveQueue(opts: QueueBuildOptions): ScTrack[] {
     .filter((t) => !alreadyQueued.has(t.id))
     .map((track) => ({
       item: track,
-      score: scoreCandidateTrack(track, opts.state, opts.filters),
+      score: scoreCandidateTrack(track, opts.state, opts.filters, opts.sessionContext, opts.now),
       genre: normalizeGenre(track.genre, track.tag_list),
     }))
     .sort((a, b) => b.score - a.score);

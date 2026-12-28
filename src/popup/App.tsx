@@ -82,7 +82,7 @@ export function App() {
   const [localizerOn, setLocalizerOn] = useState(true);
   const [ramOptOn, setRamOptOn] = useState(true);
   const [adBlockOn, setAdBlockOn] = useState(true);
-  const [tasteOnlyOn, setTasteOnlyOn] = useState(false);
+  const [tasteOnlyOn, setTasteOnlyOn] = useState(true);
   const [ownedPlaylists, setOwnedPlaylists] = useState<OwnedPlaylistSummary[]>([]);
   const [defaultPlaylistId, setDefaultPlaylistId] = useState<number | null>(null);
   const [eqSettings, setEqSettings] = useState<EqualizerSettings | null>(null);
@@ -443,7 +443,7 @@ export function App() {
         <div class="pp-row" style="padding-top:6px;border-top:1px solid var(--border);">
           <div class="pp-row-text">
             <span class="pp-label">Только рекомендации (без лайков SC)</span>
-            <span class="pp-hint">👍 / 👎 обучают волну локально, без лайков в аккаунте</span>
+            <span class="pp-hint">👍 / 👎, дослушивания и повторы обучают волну локально, без лайков в аккаунте</span>
           </div>
           <label class="pp-switch">
             <input

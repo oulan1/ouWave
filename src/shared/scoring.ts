@@ -1,6 +1,7 @@
 export const HOUR_MS = 60 * 60 * 1000;
 export const DAY_MS = 24 * HOUR_MS;
 
+export const COOLDOWN_ENGAGED_MS = 12 * HOUR_MS;
 export const COOLDOWN_FINISHED_MS = 48 * HOUR_MS;
 export const COOLDOWN_EARLY_SKIP_MS = 30 * DAY_MS;
 export const AUTO_MUTE_DISLIKE_THRESHOLD = 3;
@@ -12,7 +13,7 @@ export interface ScoreDelta {
   cooldownMs: number;
   banTrack?: boolean;
   incrementDislike?: boolean;
-  outcome?: 'finished' | 'skip_early' | 'skip_mid' | 'skip_late' | 'dislike' | 'like';
+  outcome?: 'finished' | 'engaged' | 'skip_early' | 'skip_mid' | 'skip_late' | 'dislike' | 'like';
 }
 
 export function scoreColdStart(): ScoreDelta {
@@ -24,6 +25,16 @@ export function scoreLike(): ScoreDelta {
   return {
     artistDelta: 5,
     genreTagDelta: 3,
+    cooldownMs: 0,
+    outcome: 'like',
+  };
+}
+
+export function scoreAddToPlaylist(): ScoreDelta {
+  // Adding a track to a playlist is a strong explicit curation signal (Yandex/VK Music)
+  return {
+    artistDelta: 4,
+    genreTagDelta: 2.5,
     cooldownMs: 0,
     outcome: 'like',
   };
@@ -56,10 +67,11 @@ export function scoreReplay(alreadyRewardedThisPlay: boolean): ScoreDelta {
 }
 
 /**
- * Playback completion / skip scoring table:
- * - >= 80%: artist +2, genre/tags +1, cooldown 48h
- * - < 80% (any skip or fast-forward): artist 0, genre/tags 0, no penalty/cooldown
- *   so casually flipping tracks never harms genres or artists.
+ * Playback completion / skip scoring table (modeled on Yandex Music Listen+ & VK Music):
+ * - >= 80% (full listen): artist +2.5, genre/tags +1.5, cooldown 48h
+ * - 50% – 79% (engaged listen, Yandex Listen+ threshold): artist +0.75, genre/tags +0.5, cooldown 12h
+ * - < 50% (short listen / skip): artist 0, genre/tags 0, cooldown 0
+ *   (skips never subtract permanent taste weights — they only steer the current session mood)
  */
 export function scorePlaybackEnd(listenedSeconds: number, durationSeconds: number): ScoreDelta {
   const safeDuration = Math.max(durationSeconds, 1);
@@ -67,18 +79,18 @@ export function scorePlaybackEnd(listenedSeconds: number, durationSeconds: numbe
 
   if (ratio >= 0.8) {
     return {
-      artistDelta: 2,
-      genreTagDelta: 1,
+      artistDelta: 2.5,
+      genreTagDelta: 1.5,
       cooldownMs: COOLDOWN_FINISHED_MS,
       outcome: 'finished',
     };
   }
   if (ratio >= 0.5) {
     return {
-      artistDelta: 0,
-      genreTagDelta: 0,
-      cooldownMs: 0,
-      outcome: 'skip_late',
+      artistDelta: 0.75,
+      genreTagDelta: 0.5,
+      cooldownMs: COOLDOWN_ENGAGED_MS,
+      outcome: 'engaged',
     };
   }
   if (listenedSeconds >= 15) {

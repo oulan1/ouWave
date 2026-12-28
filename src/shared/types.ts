@@ -100,7 +100,7 @@ export interface TrackHistoryRecord {
   genre: string;
   playedAt: number;
   cooldownUntil: number;
-  lastOutcome?: 'finished' | 'skip_early' | 'skip_mid' | 'skip_late' | 'dislike' | 'like';
+  lastOutcome?: 'finished' | 'engaged' | 'skip_early' | 'skip_mid' | 'skip_late' | 'dislike' | 'like';
   disliked?: boolean;
   liked?: boolean;
 }
