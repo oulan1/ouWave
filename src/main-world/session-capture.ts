@@ -25,6 +25,7 @@ function extractSlimTrack(obj: unknown): Partial<ScTrack> | null {
     genre: typeof o.genre === 'string' ? o.genre : '',
     tag_list: typeof o.tag_list === 'string' ? o.tag_list : '',
     duration: typeof o.duration === 'number' ? o.duration : 0,
+    artwork_url: typeof o.artwork_url === 'string' ? o.artwork_url : null,
     permalink_url: typeof o.permalink_url === 'string' ? o.permalink_url : '',
   };
 }

@@ -70,7 +70,12 @@ import { observeSiteTheme, type SiteTheme } from './theme';
 import { WaveAudioPlayer } from './wave/audio-engine';
 import { BottomPlayerSync, readSoundCloudVolume } from './wave/bottom-player-sync';
 import { DEFAULT_SC_PALETTE, extractArtworkPalette, type WavePalette } from './wave/palette';
-import { TrackPageSync, readBottomPlayerMeta, readTrackPageMeta } from './wave/track-page-sync';
+import {
+  TrackPageSync,
+  readBottomPlayerMeta,
+  readTrackPageArtwork,
+  readTrackPageMeta,
+} from './wave/track-page-sync';
 import { WaveBanner } from './wave/WaveBanner';
 import waveCss from './wave/wave.css';
 
@@ -1298,7 +1303,14 @@ class OuWaveContentApp {
     const usePage = Boolean(pageMeta && this.pageLyrics);
     const title = usePage ? pageMeta!.title : bottomMeta?.title || pageMeta?.title || '';
     const artist = usePage ? pageMeta!.artist : bottomMeta?.artist || pageMeta?.artist || '';
-    const artworkUrl = bottomMeta?.artworkUrl || '';
+    const knownKey = `${artist.trim().toLowerCase()}|${title.trim().toLowerCase()}`;
+    const knownArt = upgradeArtworkUrl(this.knownTracksByKey.get(knownKey)?.artwork_url, 't200x200');
+    const artworkUrl =
+      (usePage ? readTrackPageArtwork() : '') ||
+      bottomMeta?.artworkUrl ||
+      readTrackPageArtwork() ||
+      knownArt ||
+      '';
     const cachedLyrics = usePage ? this.pageLyrics : this.bottomNativeLyrics ?? this.pageLyrics;
     if (!title) return;
 

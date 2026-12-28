@@ -613,6 +613,60 @@ export function readTrackPageMeta(): { title: string; artist: string } | null {
   return null;
 }
 
+function upgradeCoverUrl(raw: string): string {
+  if (!raw) return '';
+  return raw
+    .replace('-t50x50.', '-t200x200.')
+    .replace('-large.', '-t200x200.')
+    .replace('-t120x120.', '-t200x200.');
+}
+
+function extractArtworkFromRoot(root: ParentNode | null): string {
+  if (!root) return '';
+  const imgs = root.querySelectorAll<HTMLImageElement>('img');
+  let bestUrl = '';
+  let bestArea = 0;
+  for (const img of imgs) {
+    const src = img.currentSrc || img.src || '';
+    if (!src || !src.includes('sndcdn.com')) continue;
+    const r = img.getBoundingClientRect();
+    const area = r.width * r.height;
+    if (area >= bestArea && Math.abs(r.width - r.height) <= Math.max(24, r.width * 0.25)) {
+      bestArea = area;
+      bestUrl = src;
+    }
+  }
+  if (bestUrl) return upgradeCoverUrl(bestUrl);
+
+  const styled = root.querySelectorAll<HTMLElement>('.sc-artwork, [style*="background-image"]');
+  for (const el of styled) {
+    const bg = el.style.backgroundImage || getComputedStyle(el).backgroundImage || '';
+    const m = bg.match(/url\(["']?([^"')]+)["']?\)/);
+    if (m && m[1] && m[1].includes('sndcdn.com')) {
+      return upgradeCoverUrl(m[1]);
+    }
+  }
+  return '';
+}
+
+export function readTrackPageArtwork(): string {
+  const webi = getWebiTrackDoc();
+  if (webi) {
+    const fromWebi = extractArtworkFromRoot(
+      webi.querySelector('section[aria-label="Track header"]') ?? webi.body,
+    );
+    if (fromWebi) return fromWebi;
+    const ogWebi = webi.querySelector<HTMLMetaElement>('meta[property="og:image"]')?.content;
+    if (ogWebi) return upgradeCoverUrl(ogWebi);
+  }
+  const fromClassic = extractArtworkFromRoot(
+    document.querySelector('.fullListenHero, .soundHeader') ?? null,
+  );
+  if (fromClassic) return fromClassic;
+  const ogOuter = document.querySelector<HTMLMetaElement>('meta[property="og:image"]')?.content;
+  return ogOuter ? upgradeCoverUrl(ogOuter) : '';
+}
+
 export function readBottomPlayerMeta(): {
   title: string;
   artist: string;
@@ -631,13 +685,14 @@ export function readBottomPlayerMeta(): {
     '';
   if (!title) return null;
 
-  const artSpan = document.querySelector<HTMLElement>(
-    '.playControls .playbackSoundBadge:not(.ouwave-badge) .playbackSoundBadge__avatar .sc-artwork',
+  const avatarRoot = document.querySelector<HTMLElement>(
+    '.playControls .playbackSoundBadge:not(.ouwave-badge) .playbackSoundBadge__avatar',
   );
-  const bgMatch = artSpan?.style.backgroundImage.match(/url\(["']?([^"')]+)["']?\)/);
+  const artworkUrl = extractArtworkFromRoot(avatarRoot) || readTrackPageArtwork();
+
   return {
     title,
     artist: artistLink?.getAttribute('title')?.trim() || artistLink?.textContent?.trim() || '',
-    artworkUrl: bgMatch ? bgMatch[1] : '',
+    artworkUrl,
   };
 }

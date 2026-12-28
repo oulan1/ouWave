@@ -24,6 +24,7 @@ const MODE_LABELS = {
 
 export function KaraokeOverlay(props: KaraokeOverlayProps) {
   const [fontSize, setFontSize] = useState(24);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLDivElement | null>(null);
   const lastScrolledLineRef = useRef<number>(-1);
 
@@ -45,9 +46,14 @@ export function KaraokeOverlay(props: KaraokeOverlayProps) {
     if (!props.open || lineIndex < 0) return;
     if (lastScrolledLineRef.current === lineIndex) return;
     lastScrolledLineRef.current = lineIndex;
-    activeLineRef.current?.scrollIntoView({
+    const container = bodyRef.current;
+    const lineEl = activeLineRef.current;
+    if (!container || !lineEl) return;
+    // Scroll ONLY the inner lyrics container — never shift the pinned header/panel/page!
+    const targetTop = lineEl.offsetTop - container.clientHeight / 2 + lineEl.offsetHeight / 2;
+    container.scrollTo({
+      top: Math.max(0, targetTop),
       behavior: 'smooth',
-      block: 'center',
     });
   }, [props.open, lineIndex]);
 
@@ -104,7 +110,7 @@ export function KaraokeOverlay(props: KaraokeOverlayProps) {
           </div>
         </header>
 
-        <div class="kr-body">
+        <div class="kr-body" ref={bodyRef}>
           {props.loading ? (
             <div class="kr-empty">Ищу текст на LRCLIB…</div>
           ) : !props.lyrics ? (

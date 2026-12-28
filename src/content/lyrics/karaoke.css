@@ -42,9 +42,9 @@
   --kr-sec: rgba(255, 255, 255, 0.68);
   --kr-accent: #ff5500;
 
-  width: min(760px, 100%);
-  height: min(76vh, 680px);
-  border-radius: 12px;
+  width: min(920px, 94vw);
+  height: min(84vh, 800px);
+  border-radius: 14px;
   border: 1px solid var(--kr-border);
   background: var(--kr-surface);
   color: var(--kr-text);
@@ -74,12 +74,13 @@
 
 .kr-header {
   position: relative;
-  z-index: 1;
+  z-index: 2;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 16px 20px;
+  padding: 16px 24px;
   border-bottom: 1px solid var(--kr-border);
   user-select: none;
 }
@@ -92,11 +93,12 @@
 }
 
 .kr-art {
-  width: 48px;
-  height: 48px;
-  border-radius: 6px;
+  width: 54px;
+  height: 54px;
+  border-radius: 7px;
   object-fit: cover;
   border: 1px solid var(--kr-border);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   flex-shrink: 0;
 }
 
@@ -171,12 +173,15 @@
 .kr-body {
   position: relative;
   z-index: 1;
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
-  padding: 40px 32px 72px 32px;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 48px 44px 80px 44px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   scroll-behavior: smooth;
 }
 
@@ -213,7 +218,7 @@
 
 .kr-line.active {
   color: var(--kr-text);
-  transform: scale(1.03);
+  transform: scale(1.02);
   opacity: 1;
   text-shadow: 0 2px 24px rgba(255, 85, 0, 0.26);
 }
@@ -257,8 +262,9 @@
 
 .kr-footer {
   position: relative;
-  z-index: 1;
-  padding: 9px 20px;
+  z-index: 2;
+  flex-shrink: 0;
+  padding: 10px 24px;
   border-top: 1px solid var(--kr-border);
   font-size: 11px;
   color: var(--kr-sec);
