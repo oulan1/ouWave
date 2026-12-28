@@ -585,6 +585,13 @@ export async function applyTasteBaseline(
   await txComplete(tx);
 }
 
+export async function clearSessionHistory(): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.sessionHistory, 'readwrite');
+  tx.objectStore(STORES.sessionHistory).clear();
+  await txComplete(tx);
+}
+
 export async function resetAllWaveData(options?: { preserveBaseline?: boolean }): Promise<void> {
   const db = await openDatabase();
   const storeNames = Object.values(STORES);

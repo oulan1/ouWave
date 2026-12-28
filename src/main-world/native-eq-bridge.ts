@@ -26,8 +26,6 @@ export class NativeEqBridge {
     playing: boolean;
     currentTime: number;
     duration: number;
-    volume: number;
-    muted: boolean;
     ended: boolean;
   }) => void;
   private boundTimeEls = new WeakSet<HTMLAudioElement>();
@@ -40,8 +38,6 @@ export class NativeEqBridge {
       playing: boolean;
       currentTime: number;
       duration: number;
-      volume: number;
-      muted: boolean;
       ended: boolean;
     }) => void,
   ) {
@@ -152,14 +148,12 @@ export class NativeEqBridge {
     const emit = (ended: boolean, force = false) => {
       if (!this.onPlayState) return;
       const now = Date.now();
-      if (!force && now - lastEmit < 250) return;
+      if (!force && now - lastEmit < 1000) return;
       lastEmit = now;
       this.onPlayState({
         playing: !el.paused && !el.ended,
         currentTime: Number.isFinite(el.currentTime) ? el.currentTime : 0,
         duration: Number.isFinite(el.duration) ? el.duration : 0,
-        volume: Number.isFinite(el.volume) ? el.volume : 1,
-        muted: el.muted,
         ended,
       });
     };
@@ -242,47 +236,6 @@ export class NativeEqBridge {
       el.currentTime = Math.max(0, Math.min(dur, seconds));
     } catch {
       // Ignore seek errors
-    }
-  }
-
-  setNativeVolume(volume: number): void {
-    const clamped = Math.max(0, Math.min(1, volume));
-    for (const el of this.knownElements) {
-      try {
-        el.volume = clamped;
-      } catch {
-        // Ignore
-      }
-    }
-  }
-
-  setNativeMuted(muted: boolean): void {
-    for (const el of this.knownElements) {
-      try {
-        el.muted = muted;
-      } catch {
-        // Ignore
-      }
-    }
-  }
-
-  toggleNativePlayPause(): void {
-    const btn = document.querySelector<HTMLButtonElement>('.playControls .playControl');
-    if (btn) {
-      try {
-        btn.click();
-        return;
-      } catch {
-        // Fallback below
-      }
-    }
-    const el = this.getActiveNativeAudio();
-    if (!el) return;
-    try {
-      if (el.paused) void el.play().catch(() => {});
-      else el.pause();
-    } catch {
-      // Ignore
     }
   }
 
