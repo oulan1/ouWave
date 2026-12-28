@@ -97,18 +97,22 @@ try {
     }
     $opened = $false
     foreach ($name in @("chrome", "brave", "msedge", "opera")) {
-      $proc = Get-Process -Name $name -ErrorAction SilentlyContinue | Select-Object -First 1
-      if ($proc -and $proc.Path) {
-        Start-Process -FilePath $proc.Path -ArgumentList $browserMap[$name]
+      $procs = Get-Process -Name $name -ErrorAction SilentlyContinue
+      if (-not $procs) { continue }
+      $mainProc = $procs | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+      if (-not $mainProc) { $mainProc = $procs | Select-Object -First 1 }
+      if ($mainProc -and $mainProc.Path) {
+        Start-Process -FilePath $mainProc.Path -ArgumentList @("--new-tab", $browserMap[$name])
         $opened = $true
         break
       }
     }
     if (-not $opened) {
-      Start-Process "chrome.exe" "chrome://extensions"
+      Start-Process "chrome.exe" @("--new-tab", "chrome://extensions")
     }
+    try { Set-Clipboard -Value "chrome://extensions" } catch {}
   } catch {
-    Write-Host "      Не удалось открыть браузер автоматически — откройте chrome://extensions вручную." -ForegroundColor Yellow
+    Write-Host "      Не удалось открыть браузер автоматически — ссылка chrome://extensions скопирована, вставьте в адресную строку." -ForegroundColor Yellow
   }
 
   Write-Host ""

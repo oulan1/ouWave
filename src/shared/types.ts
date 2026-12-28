@@ -135,6 +135,7 @@ export interface UpdateCache {
   latestVersion: string | null;
   releaseUrl: string | null;
   zipAssetUrl: string | null;
+  exeAssetUrl?: string | null;
   hasUpdate: boolean;
 }
 

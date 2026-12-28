@@ -208,22 +208,31 @@ export function App() {
     window.close();
   };
 
-  const handlePerformUpdate = async () => {
-    setShowTopGuide(true);
-    const ok = await handleCopyUpdateCmd();
-    if (ok) {
-      window.setTimeout(() => {
-        chrome.runtime.sendMessage({ type: 'OPEN_EXTENSIONS_TAB' }).catch(() => {});
-      }, 450);
+  const openExtNow = async () => {
+    try {
+      await chrome.runtime.sendMessage({ type: 'OPEN_EXTENSIONS_TAB' });
+    } catch {
+      try {
+        await chrome.tabs.create({ url: 'chrome://extensions', active: true });
+      } catch {
+        // Ignore
+      }
     }
   };
 
+  const handlePerformUpdate = async () => {
+    setShowTopGuide(true);
+    await handleCopyUpdateCmd();
+    await openExtNow();
+  };
+
   const handleQuickUpdate = async () => {
-    const ok = await handleCopyUpdateCmd();
-    if (ok) {
-      window.setTimeout(() => {
-        chrome.runtime.sendMessage({ type: 'OPEN_EXTENSIONS_TAB' }).catch(() => {});
-      }, 500);
+    // Download 1-click ouWave-Updater.exe (fallback .zip), copy cmd as backup, and open chrome://extensions immediately
+    await handleCopyUpdateCmd();
+    try {
+      await chrome.runtime.sendMessage({ type: 'PERFORM_UPDATE' });
+    } catch {
+      await openExtNow();
     }
   };
 
@@ -304,17 +313,17 @@ export function App() {
           type="button"
           class="pp-update-btn"
           onClick={() => void handleQuickUpdate()}
-          title="Скопировать команду обновления для cmd и открыть chrome://extensions"
+          title="Скачать ouWave-Updater.exe и открыть chrome://extensions"
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
             <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
           </svg>
           <span>
             {copiedCmd
-              ? 'Скопировано! Вставьте в cmd'
+              ? 'Открываю chrome://extensions…'
               : showUpdateButton
                 ? `Обновить до v${updateCache!.latestVersion}`
-                : 'Обновить'}
+                : 'Обновить (скачать .exe)'}
           </span>
         </button>
       </div>
@@ -368,7 +377,7 @@ export function App() {
             <li>В <code>chrome://extensions</code> нажмите <b>↻</b> на <b>ouWave</b></li>
           </ol>
           <button type="button" class="pp-small-btn" onClick={handleDownloadZip}>
-            Или скачать .zip вручную
+            Скачать ouWave-Updater.exe (.exe / .zip)
           </button>
         </section>
       )}

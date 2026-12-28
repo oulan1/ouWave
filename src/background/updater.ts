@@ -78,11 +78,18 @@ export async function checkForUpdates(force = false): Promise<UpdateCache> {
           a.content_type?.includes('zip')),
     );
 
+    const exeAsset = (data.assets ?? []).find(
+      (a) =>
+        typeof a.browser_download_url === 'string' &&
+        a.name?.toLowerCase().endsWith('.exe'),
+    );
+
     const next: UpdateCache = {
       lastCheckedAt: now,
       latestVersion,
       releaseUrl: data.html_url ?? `${REPO_URL}/releases/latest`,
       zipAssetUrl: zipAsset?.browser_download_url ?? null,
+      exeAssetUrl: exeAsset?.browser_download_url ?? null,
       hasUpdate,
     };
 
@@ -95,22 +102,25 @@ export async function checkForUpdates(force = false): Promise<UpdateCache> {
 }
 
 export async function openExtensionsTab(): Promise<void> {
-  try {
-    const existing = await chrome.tabs.query({ url: 'chrome://extensions/*' });
-    if (existing.length > 0 && existing[0].id) {
-      await chrome.tabs.update(existing[0].id, { active: true });
-      if (existing[0].windowId) {
-        await chrome.windows.update(existing[0].windowId, { focused: true });
+  // Check if an extensions tab is already open across Chromium forks (ignore unsupported schemes)
+  for (const pattern of ['chrome://extensions/*', 'brave://extensions/*', 'edge://extensions/*', 'opera://extensions/*']) {
+    try {
+      const existing = await chrome.tabs.query({ url: pattern });
+      if (existing.length > 0 && existing[0].id) {
+        await chrome.tabs.update(existing[0].id, { active: true });
+        if (existing[0].windowId) {
+          await chrome.windows.update(existing[0].windowId, { focused: true });
+        }
+        return;
       }
-      return;
+    } catch {
+      // Unsupported scheme on this browser fork — continue
     }
-  } catch {
-    // Fallback to creating a new tab below
   }
   try {
     await chrome.tabs.create({ url: 'chrome://extensions', active: true });
   } catch {
-    // Some Chromium forks restrict scheme in rare contexts
+    // Last-resort fallback
   }
 }
 
@@ -118,11 +128,14 @@ export async function performUpdate(): Promise<{ ok: boolean; usedFallback: bool
   const cache = await checkForUpdates(false);
   let usedFallback = false;
 
-  if (cache.zipAssetUrl) {
+  const targetUrl = cache.exeAssetUrl ?? cache.zipAssetUrl;
+  const filename = cache.exeAssetUrl ? 'ouWave-Updater.exe' : 'ouWave-update.zip';
+
+  if (targetUrl) {
     try {
       await chrome.downloads.download({
-        url: cache.zipAssetUrl,
-        filename: 'ouWave-update.zip',
+        url: targetUrl,
+        filename,
         saveAs: false,
       });
     } catch {

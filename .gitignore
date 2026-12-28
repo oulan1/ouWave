@@ -2,6 +2,7 @@ node_modules/
 dist/
 coverage/
 *.zip
+*.exe
 *.log
 .DS_Store
 Thumbs.db
