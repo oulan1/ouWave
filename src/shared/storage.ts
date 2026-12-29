@@ -61,6 +61,7 @@ export function sanitizeCustomBgConfig(
   return {
     enabled: Boolean(raw.enabled),
     hasImage: Boolean(raw.hasImage),
+    mediaType: raw.mediaType === 'video' ? 'video' : 'image',
     brightness: Math.round(clampNum(raw.brightness, 20, 160, d.brightness)),
     blurPx: Math.round(clampNum(raw.blurPx, 0, 24, d.blurPx) * 2) / 2,
     dimOpacity: Math.round(clampNum(raw.dimOpacity, 0, 85, d.dimOpacity)),
@@ -154,6 +155,7 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
     STORAGE_KEYS.tasteOnlyMode,
     STORAGE_KEYS.snowEnabled,
     STORAGE_KEYS.oledEnabled,
+    STORAGE_KEYS.autoAtmosphereEnabled,
     STORAGE_KEYS.crossfadeSeconds,
     STORAGE_KEYS.liquidGlassIntensity,
     STORAGE_KEYS.liquidGlassConfig,
@@ -220,6 +222,7 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
     tasteOnlyMode,
     snowEnabled: Boolean(raw[STORAGE_KEYS.snowEnabled]),
     oledEnabled: Boolean(raw[STORAGE_KEYS.oledEnabled]),
+    autoAtmosphereEnabled: Boolean(raw[STORAGE_KEYS.autoAtmosphereEnabled]),
     crossfadeSeconds: sanitizeCrossfadeSeconds(raw[STORAGE_KEYS.crossfadeSeconds]),
     liquidGlassIntensity: liquidGlassConfig.intensity,
     liquidGlassConfig,
@@ -265,6 +268,10 @@ export async function setSnowEnabled(enabled: boolean): Promise<void> {
 
 export async function setOledEnabled(enabled: boolean): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEYS.oledEnabled]: enabled });
+}
+
+export async function setAutoAtmosphereEnabled(enabled: boolean): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.autoAtmosphereEnabled]: enabled });
 }
 
 export async function setCrossfadeSeconds(seconds: number): Promise<number> {

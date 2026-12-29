@@ -1,53 +1,19 @@
+import {
+  DEFAULT_BADGE_REGISTRY,
+  renderBadgeSvg,
+  sanitizeBadgeRegistry,
+} from '../shared/badges-registry';
+import type { RemoteBadgeEntry } from '../shared/types';
+
 /**
- * Verified ouWave supporters & developer (SoundCloud profile slugs, lowercase).
+ * Fallback defaults kept exported for tests/diagnostics; live registry loads from GitHub badges.json.
  */
 export const OUWAVE_DEVELOPERS = new Set<string>(['neketke']);
 export const OUWAVE_SUPPORTERS = new Set<string>(['neketke', 'animej-top']);
 
 const BADGE_STYLE_ID = 'ouwave-supporter-style';
 const TOOLTIP_ID = 'ouwave-supporter-tooltip';
-
-const TOOLTIP_TEXT = 'Этот пользователь поддержал создание ouWave';
-const DEV_TOOLTIP_TEXT = 'Разработчик ouWave';
 let badgeGradSeq = 0;
-
-function makePurpleLogoSvg(): string {
-  const gradId = `ow-sup-grad-${++badgeGradSeq}`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="5 33 119 57" preserveAspectRatio="xMidYMid meet" fill="none" aria-hidden="true">
-  <defs>
-    <linearGradient id="${gradId}" x1="6" y1="34" x2="123" y2="89" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#A855F7" />
-      <stop offset="55%" stop-color="#8B5CF6" />
-      <stop offset="100%" stop-color="#6D28D9" />
-    </linearGradient>
-  </defs>
-  <g fill="url(#${gradId})">
-    <rect x="6" y="70" width="5.5" height="19" rx="2.75" />
-    <rect x="16" y="57" width="6" height="32" rx="3" />
-    <rect x="26.5" y="61" width="6" height="28" rx="3" />
-    <rect x="37" y="45" width="6" height="44" rx="3" />
-    <rect x="47.5" y="42" width="6" height="47" rx="3" />
-    <path d="M60.5 39.2C63.8 36.2 69.2 34 75.5 34C88.2 34 98.7 43.3 100.7 55.5C102.5 54.9 104.5 54.6 106.5 54.6C115.6 54.6 123 62.1 123 71.8C123 81.3 115.5 89 106 89H62C59.8 89 58 87.2 58 85V43.8C58 42.1 58.9 40.5 60.5 39.2Z" />
-  </g>
-</svg>`;
-}
-
-function makeEmeraldHammerSvg(): string {
-  const gradId = `ow-dev-grad-${++badgeGradSeq}`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" preserveAspectRatio="xMidYMid meet" fill="none" aria-hidden="true">
-  <defs>
-    <linearGradient id="${gradId}" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#6EE7B7" />
-      <stop offset="50%" stop-color="#10B981" />
-      <stop offset="100%" stop-color="#047857" />
-    </linearGradient>
-  </defs>
-  <g transform="translate(10.7 11.9) scale(0.88) rotate(45) translate(-11.5 -12.3)" fill="url(#${gradId})">
-    <path d="M 2.3 7.6 C 4.2 3.2, 8.8 2.1, 14.3 3.4 C 15.6 3.7, 16.3 2.9, 17.1 2.2 L 19.6 2.2 C 20.4 2.2, 20.9 2.8, 20.9 3.6 L 20.9 7.8 C 20.9 8.6, 20.4 9.2, 19.6 9.2 L 17.1 9.2 C 16.3 9.2, 15.8 8.3, 14.9 8.3 C 14.2 8.3, 13.8 8.7, 13.8 9.6 L 9.4 9.6 C 9.4 7.3, 8.1 6.0, 5.7 6.4 C 4.3 6.6, 3.2 7.1, 2.3 7.6 Z" />
-    <path d="M 9.4 10.9 H 13.8 V 21.1 A 1.5 1.5 0 0 1 12.3 22.6 H 10.9 A 1.5 1.5 0 0 1 9.4 21.1 Z" />
-  </g>
-</svg>`;
-}
 
 const EXCLUDED_ANCESTORS = [
   'header.header',
@@ -115,7 +81,8 @@ const BADGE_CSS = `
     height: 20px;
     margin-left: 9px;
   }
-  .ouwave-supporter-badge--dev {
+  .ouwave-supporter-badge--dev,
+  .ouwave-supporter-badge--square {
     width: 30px;
     height: 30px;
     margin-left: 9px;
@@ -127,40 +94,22 @@ const BADGE_CSS = `
     pointer-events: none;
   }
   .ouwave-supporter-badge:hover {
-    transform: scale(1.14);
-    filter: drop-shadow(0 0 7px rgba(168, 85, 247, 0.8));
+    transform: scale(1.14) rotate(var(--ow-badge-hover-rot, 0deg));
+    filter: drop-shadow(0 0 8px var(--ow-badge-glow, rgba(168, 85, 247, 0.8)));
   }
-  .ouwave-supporter-badge--dev:hover {
-    transform: scale(1.16) rotate(-8deg);
-    filter: drop-shadow(0 0 8px rgba(16, 185, 129, 0.88));
-  }
-  a.ouwave-supporter-name,
-  a.ouwave-supporter-name:link,
-  a.ouwave-supporter-name:visited,
-  a.ouwave-supporter-name:active,
-  .ouwave-supporter-name {
-    color: #c084fc !important;
-    text-shadow: 0 0 8px rgba(168, 85, 247, 0.28);
+  a.ouwave-badge-name,
+  a.ouwave-badge-name:link,
+  a.ouwave-badge-name:visited,
+  a.ouwave-badge-name:active,
+  .ouwave-badge-name {
+    color: var(--ow-name-c, #c084fc) !important;
+    text-shadow: 0 0 8px var(--ow-name-glow, rgba(168, 85, 247, 0.3));
     transition: color 0.14s ease, text-shadow 0.14s ease;
   }
-  a.ouwave-supporter-name:hover,
-  .ouwave-supporter-name:hover {
-    color: #d8b4fe !important;
-    text-shadow: 0 0 10px rgba(192, 132, 252, 0.55);
-  }
-  a.ouwave-dev-name,
-  a.ouwave-dev-name:link,
-  a.ouwave-dev-name:visited,
-  a.ouwave-dev-name:active,
-  .ouwave-dev-name {
-    color: #4ade80 !important;
-    text-shadow: 0 0 8px rgba(74, 222, 128, 0.32);
-    transition: color 0.14s ease, text-shadow 0.14s ease;
-  }
-  a.ouwave-dev-name:hover,
-  .ouwave-dev-name:hover {
-    color: #86efac !important;
-    text-shadow: 0 0 10px rgba(134, 239, 172, 0.6);
+  a.ouwave-badge-name:hover,
+  .ouwave-badge-name:hover {
+    color: var(--ow-name-h, #d8b4fe) !important;
+    text-shadow: 0 0 10px var(--ow-name-glow, rgba(192, 132, 252, 0.55));
   }
   #${TOOLTIP_ID} {
     position: fixed !important;
@@ -188,15 +137,12 @@ const BADGE_CSS = `
     visibility: visible;
     transform: translateY(0);
   }
-  #${TOOLTIP_ID}.dev {
-    background: #062117;
-    border-color: rgba(16, 185, 129, 0.8);
-    color: #d1fae5;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 12px rgba(16, 185, 129, 0.34);
-  }
 `;
 
-function extractSupporterSlug(href: string | null): string | null {
+function extractSupporterSlug(
+  href: string | null,
+  registry: Record<string, RemoteBadgeEntry>,
+): string | null {
   if (!href) return null;
   try {
     const parsed = new URL(href, location.origin);
@@ -205,7 +151,7 @@ function extractSupporterSlug(href: string | null): string | null {
     const parts = path.split('/').filter(Boolean);
     if (parts.length !== 1) return null;
     const slug = parts[0].toLowerCase();
-    return OUWAVE_SUPPORTERS.has(slug) ? slug : null;
+    return Object.prototype.hasOwnProperty.call(registry, slug) ? slug : null;
   } catch {
     return null;
   }
@@ -222,7 +168,7 @@ function ensureStyleAndTooltip(doc: Document): HTMLElement {
   if (!tip) {
     tip = doc.createElement('div');
     tip.id = TOOLTIP_ID;
-    tip.textContent = TOOLTIP_TEXT;
+    tip.textContent = DEFAULT_BADGE_REGISTRY['animej-top'].tooltip;
     (doc.body || doc.documentElement).appendChild(tip);
   }
   return tip;
@@ -247,10 +193,12 @@ export class SupporterBadges {
   private observedDocs = new WeakSet<Document>();
   private scrollBoundDocs = new WeakSet<Document>();
   private scanTimer: number | null = null;
+  private registry: Record<string, RemoteBadgeEntry> = { ...DEFAULT_BADGE_REGISTRY };
 
   start(): void {
     this.scanAll();
     this.observeDoc(document);
+    void this.loadRemoteRegistry();
     window.setInterval(() => {
       const webi = getWebiDoc();
       if (webi) {
@@ -258,6 +206,26 @@ export class SupporterBadges {
         this.scanDoc(webi);
       }
     }, 1000);
+  }
+
+  private async loadRemoteRegistry(): Promise<void> {
+    try {
+      const res = await chrome.runtime.sendMessage({ type: 'GET_REMOTE_BADGES' });
+      if (!res || typeof res !== 'object') return;
+      this.registry = sanitizeBadgeRegistry(res);
+      // Re-scan existing anchors so newly added GitHub badges apply immediately
+      const resetDoc = (doc: Document) => {
+        doc
+          .querySelectorAll<HTMLElement>('[data-ouwave-supporter-checked="1"]')
+          .forEach((el) => delete el.dataset.ouwaveSupporterChecked);
+      };
+      resetDoc(document);
+      const webi = getWebiDoc();
+      if (webi) resetDoc(webi);
+      this.scanAll();
+    } catch {
+      // Keep default fallback registry silently
+    }
   }
 
   private observeDoc(doc: Document): void {
@@ -300,12 +268,20 @@ export class SupporterBadges {
     return true;
   }
 
-  private bindTooltip(doc: Document, el: HTMLElement, isDev: boolean, hideOnClick = false): void {
+  private bindTooltip(
+    doc: Document,
+    el: HTMLElement,
+    entry: RemoteBadgeEntry,
+    hideOnClick = false,
+  ): void {
     const showTip = () => {
       if (!el.isConnected) return;
       const tip = ensureStyleAndTooltip(doc);
-      tip.textContent = isDev ? DEV_TOOLTIP_TEXT : TOOLTIP_TEXT;
-      tip.classList.toggle('dev', isDev);
+      tip.textContent = entry.tooltip;
+      tip.style.background = entry.tooltipBg;
+      tip.style.borderColor = entry.tooltipBorder;
+      tip.style.color = entry.tooltipText;
+      tip.style.boxShadow = `0 8px 24px rgba(0, 0, 0, 0.55), 0 0 12px ${entry.tooltipBorder}`;
       const r = el.getBoundingClientRect();
       tip.classList.add('visible');
       const tipW = tip.offsetWidth || 270;
@@ -336,39 +312,45 @@ export class SupporterBadges {
     }
   }
 
-  private createBadge(doc: Document, isLarge: boolean, isDev: boolean): HTMLSpanElement {
+  private createBadge(doc: Document, isLarge: boolean, entry: RemoteBadgeEntry): HTMLSpanElement {
     ensureStyleAndTooltip(doc);
+    const isSquare = entry.icon !== 'cloud';
     const badge = doc.createElement('span');
-    badge.className = isDev
-      ? 'ouwave-supporter-badge ouwave-supporter-badge--dev'
+    badge.className = isSquare
+      ? 'ouwave-supporter-badge ouwave-supporter-badge--square'
       : isLarge
         ? 'ouwave-supporter-badge ouwave-supporter-badge--large'
         : 'ouwave-supporter-badge';
+    badge.style.setProperty('--ow-badge-glow', entry.badgeColor[1]);
+    badge.style.setProperty('--ow-badge-hover-rot', entry.icon === 'hammer' ? '-8deg' : '0deg');
     badge.setAttribute('role', 'img');
-    badge.setAttribute('aria-label', isDev ? DEV_TOOLTIP_TEXT : TOOLTIP_TEXT);
-    badge.innerHTML = isDev ? makeEmeraldHammerSvg() : makePurpleLogoSvg();
-    this.bindTooltip(doc, badge, isDev, true);
+    badge.setAttribute('aria-label', entry.tooltip);
+    badge.innerHTML = renderBadgeSvg(entry, `ow-bg-grad-${++badgeGradSeq}`);
+    this.bindTooltip(doc, badge, entry, true);
     return badge;
   }
 
   private attachBadge(doc: Document, anchor: HTMLAnchorElement, slug: string): void {
-    const isDev = OUWAVE_DEVELOPERS.has(slug);
+    const entry = this.registry[slug];
+    if (!entry) return;
     const insideProfileHeading = Boolean(anchor.closest('.profileHeaderInfo__userName, h1'));
     if (insideProfileHeading) {
       // Badge icon ONLY on the user's profile heading
       if (anchor.nextElementSibling?.classList.contains('ouwave-supporter-badge')) return;
       if (anchor.querySelector('.ouwave-supporter-badge')) return;
-      anchor.after(this.createBadge(doc, true, isDev));
+      anchor.after(this.createBadge(doc, true, entry));
       return;
     }
 
     // Everywhere else (tracks, playlists, feed, cards, comments): colored nickname ONLY!
-    const nameCls = isDev ? 'ouwave-dev-name' : 'ouwave-supporter-name';
-    if (anchor.classList.contains(nameCls)) return;
-    ensureStyleAndTooltip(doc);
-    anchor.classList.add(nameCls);
-    anchor.setAttribute('data-ouwave-supporter', isDev ? 'dev' : '1');
-    this.bindTooltip(doc, anchor, isDev, false);
+    anchor.classList.add('ouwave-badge-name');
+    anchor.style.setProperty('--ow-name-c', entry.nameColor);
+    anchor.style.setProperty('--ow-name-h', entry.nameHoverColor);
+    anchor.style.setProperty('--ow-name-glow', entry.tooltipBorder);
+    if (anchor.dataset.ouwaveBadgeBound === '1') return;
+    anchor.dataset.ouwaveBadgeBound = '1';
+    anchor.setAttribute('data-ouwave-supporter', slug);
+    this.bindTooltip(doc, anchor, entry, false);
   }
 
   private scanDoc(doc: Document): void {
@@ -376,7 +358,7 @@ export class SupporterBadges {
     const anchors = doc.querySelectorAll<HTMLAnchorElement>('a[href]');
     for (const a of anchors) {
       if (!this.isUsernameAnchor(a)) continue;
-      const slug = extractSupporterSlug(a.getAttribute('href'));
+      const slug = extractSupporterSlug(a.getAttribute('href'), this.registry);
       if (!slug) {
         a.dataset.ouwaveSupporterChecked = '1';
         continue;
@@ -385,23 +367,25 @@ export class SupporterBadges {
       this.attachBadge(doc, a, slug);
     }
 
-    // Also badge profile page H1/username heading when viewing /neketke or /animej-top directly
+    // Also badge profile page H1/username heading when viewing a badged user directly
     const pathParts = (doc === document ? location.pathname : doc.location?.pathname ?? '')
       .replace(/^\/n(?=\/)/, '')
       .split('/')
       .filter(Boolean);
-    if (pathParts.length === 1 && OUWAVE_SUPPORTERS.has(pathParts[0].toLowerCase())) {
+    if (pathParts.length === 1) {
       const profileSlug = pathParts[0].toLowerCase();
-      const isDev = OUWAVE_DEVELOPERS.has(profileSlug);
-      const h = doc.querySelector<HTMLElement>(
-        '.profileHeaderInfo__userName, main h1, #content h1',
-      );
-      if (
-        h &&
-        !h.querySelector('.ouwave-supporter-badge') &&
-        !h.nextElementSibling?.classList.contains('ouwave-supporter-badge')
-      ) {
-        h.appendChild(this.createBadge(doc, true, isDev));
+      const entry = this.registry[profileSlug];
+      if (entry) {
+        const h = doc.querySelector<HTMLElement>(
+          '.profileHeaderInfo__userName, main h1, #content h1',
+        );
+        if (
+          h &&
+          !h.querySelector('.ouwave-supporter-badge') &&
+          !h.nextElementSibling?.classList.contains('ouwave-supporter-badge')
+        ) {
+          h.appendChild(this.createBadge(doc, true, entry));
+        }
       }
     }
 
@@ -438,13 +422,17 @@ export class SupporterBadges {
         blueIcon.dataset.owReplacedBadge = '1';
         blueIcon.style.setProperty('display', 'none', 'important');
         if (!blueIcon.nextElementSibling?.classList.contains('ouwave-supporter-badge')) {
-          blueIcon.after(this.createBadge(doc, true, false));
+          blueIcon.after(
+            this.createBadge(doc, true, this.registry['animej-top'] ?? DEFAULT_BADGE_REGISTRY['animej-top']),
+          );
         }
       } else if (
         !el.querySelector('.ouwave-supporter-badge') &&
         !el.nextElementSibling?.classList.contains('ouwave-supporter-badge')
       ) {
-        el.after(this.createBadge(doc, true, false));
+        el.after(
+          this.createBadge(doc, true, this.registry['animej-top'] ?? DEFAULT_BADGE_REGISTRY['animej-top']),
+        );
       }
     }
 

@@ -732,12 +732,22 @@
   justify-content: center;
 }
 
-.ts-bg-preview-img {
+.ts-bg-preview-img,
+.ts-bg-preview-video {
   position: absolute;
   inset: -12px;
+  width: calc(100% + 24px);
+  height: calc(100% + 24px);
+  object-fit: cover;
   background-position: center;
   background-size: cover;
   background-repeat: no-repeat;
+}
+
+.ts-bg-error {
+  font-size: 12px;
+  color: #f87171;
+  font-weight: 500;
 }
 
 .ts-bg-preview-dim {

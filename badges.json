@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "badges": {
+    "neketke": {
+      "icon": "hammer",
+      "badgeColor": ["#6EE7B7", "#10B981", "#047857"],
+      "nameColor": "#4ade80",
+      "nameHoverColor": "#86efac",
+      "tooltip": "Разработчик ouWave",
+      "tooltipBg": "#062117",
+      "tooltipBorder": "rgba(16, 185, 129, 0.8)",
+      "tooltipText": "#d1fae5"
+    },
+    "animej-top": {
+      "icon": "cloud",
+      "badgeColor": ["#A855F7", "#8B5CF6", "#6D28D9"],
+      "nameColor": "#c084fc",
+      "nameHoverColor": "#d8b4fe",
+      "tooltip": "Этот пользователь поддержал создание ouWave",
+      "tooltipBg": "#171222",
+      "tooltipBorder": "rgba(168, 85, 247, 0.7)",
+      "tooltipText": "#f3e8ff"
+    }
+  }
+}

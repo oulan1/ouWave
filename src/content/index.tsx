@@ -12,7 +12,7 @@ import {
   clearCustomWallpaper,
   clearSessionHistory,
   getAllCachedArtworks,
-  getCustomWallpaper,
+  getCustomWallpaperMedia,
   getListeningStatsSummary,
   getSessionHistory,
   getSetting,
@@ -28,10 +28,12 @@ import {
   runV101WeightCleanup,
   runV103ColdStartBoost,
   saveCustomWallpaper,
+  saveCustomWallpaperMedia,
   saveWaveFilters,
   unbanTrack,
   unmuteArtist,
   upsertTrackHistory,
+  type StoredWallpaperMedia,
   type TasteBaseline,
 } from '../shared/db';
 import { parseTrackTags } from '../shared/filters';
@@ -78,6 +80,7 @@ import {
   sanitizeCustomBgConfig,
   sanitizeLiquidGlassConfig,
   setAccentColor,
+  setAutoAtmosphereEnabled,
   setCrossfadeSeconds,
   setCustomBgConfig,
   setEqualizerSettings,
@@ -104,6 +107,7 @@ import {
 import { fetchLrclibLyrics, findActiveLyricIndex, type ParsedLyrics } from '../shared/lyrics';
 import { SoundCloudAdBlocker } from './ad-blocker';
 import { AccentThemeController } from './accent-theme';
+import { AutoAtmosphereController } from './auto-atmosphere';
 import { CustomBackgroundController } from './custom-background';
 import { DomOptimizer } from './dom-optimizer';
 import { LiquidGlassController } from './liquid-glass';
@@ -172,8 +176,13 @@ class OuWaveContentApp {
   private crossfadeSeconds = 0;
   private liquidGlassConfig: LiquidGlassConfig = { ...DEFAULT_LIQUID_GLASS_CONFIG };
   private accentColor = DEFAULT_ACCENT_COLOR;
+  private autoAtmosphereEnabled = false;
   private bgConfig: CustomBackgroundConfig = { ...DEFAULT_CUSTOM_BG_CONFIG };
-  private bgDataUrl = '';
+  private bgMediaUrl = '';
+  private bgIsVideo = false;
+  private bgObjectUrl = '';
+  private nativePalette: WavePalette = DEFAULT_SC_PALETTE;
+  private lastNativeArtUrl = '';
   private crossfadeInProgress = false;
   private sessionContext: SessionContext = createEmptySessionContext();
   private lastSkippedGenre = '';
@@ -188,6 +197,7 @@ class OuWaveContentApp {
 
   private domOptimizer = new DomOptimizer();
   private accentTheme = new AccentThemeController();
+  private autoAtm = new AutoAtmosphereController();
   private customBg = new CustomBackgroundController();
   private liquidGlass = new LiquidGlassController();
   private oledController = new OledModeController();
@@ -422,6 +432,7 @@ class OuWaveContentApp {
     this.crossfadeSeconds = stored.crossfadeSeconds;
     this.liquidGlassConfig = stored.liquidGlassConfig;
     this.accentColor = stored.accentColor;
+    this.autoAtmosphereEnabled = stored.autoAtmosphereEnabled;
     this.bgConfig = stored.customBackground;
     this.defaultPlaylistId = stored.defaultPlaylistId;
     this.defaultPlaylistTitle = stored.defaultPlaylistTitle;
@@ -429,14 +440,13 @@ class OuWaveContentApp {
     this.adBlocker.setEnabled(stored.adBlockEnabled);
     this.accentTheme.setColor(this.accentColor);
     this.oledController.setState(this.oledEnabled, this.theme);
+    this.syncAutoAtmosphere();
     this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
     this.snowOverlay.setTheme(this.theme);
     this.snowOverlay.setEnabled(this.snowEnabled);
     this.supporterBadges.start();
-    void getCustomWallpaper().then((url) => {
-      this.bgDataUrl = url;
-      this.customBg.setState(this.bgConfig, url);
-      this.renderEq();
+    void getCustomWallpaperMedia().then((media) => {
+      this.applyStoredWallpaper(media);
     });
     this.postToMain({ type: 'SET_RAM_OPT', enabled: stored.ramOptimizationEnabled });
     this.postToMain({ type: 'SET_EQ_SETTINGS', settings: this.eqSettings });
@@ -454,6 +464,7 @@ class OuWaveContentApp {
     observeSiteTheme((nextTheme) => {
       this.theme = nextTheme;
       this.oledController.setState(this.oledEnabled, this.theme);
+      this.syncAutoAtmosphere();
       this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
       this.snowOverlay.setTheme(this.theme);
       this.renderWave();
@@ -489,10 +500,17 @@ class OuWaveContentApp {
       if (changes[STORAGE_KEYS.oledEnabled]) {
         this.oledEnabled = Boolean(changes[STORAGE_KEYS.oledEnabled].newValue);
         this.oledController.setState(this.oledEnabled, this.theme);
+        this.syncAutoAtmosphere();
         this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
         this.renderWave();
         this.renderEq();
         this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassConfig.intensity > 0);
+      }
+      if (changes[STORAGE_KEYS.autoAtmosphereEnabled]) {
+        this.autoAtmosphereEnabled = Boolean(changes[STORAGE_KEYS.autoAtmosphereEnabled].newValue);
+        this.syncAutoAtmosphere();
+        this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
+        this.renderEq();
       }
       if (changes[STORAGE_KEYS.crossfadeSeconds]) {
         this.crossfadeSeconds = Number(changes[STORAGE_KEYS.crossfadeSeconds].newValue) || 0;
@@ -525,14 +543,23 @@ class OuWaveContentApp {
         this.renderEq();
       }
       if (changes[STORAGE_KEYS.customBackground]?.newValue) {
+        const prevHasImage = this.bgConfig.hasImage;
+        const prevMediaType = this.bgConfig.mediaType;
         this.bgConfig = sanitizeCustomBgConfig(
           changes[STORAGE_KEYS.customBackground].newValue as Partial<CustomBackgroundConfig>,
         );
-        void getCustomWallpaper().then((url) => {
-          this.bgDataUrl = url;
-          this.customBg.setState(this.bgConfig, url);
+        const mediaChanged =
+          prevHasImage !== this.bgConfig.hasImage ||
+          prevMediaType !== this.bgConfig.mediaType ||
+          (this.bgConfig.hasImage && !this.bgMediaUrl);
+        if (mediaChanged) {
+          void getCustomWallpaperMedia().then((media) => {
+            this.applyStoredWallpaper(media);
+          });
+        } else {
+          this.customBg.setState(this.bgConfig, this.bgMediaUrl, this.bgIsVideo);
           this.renderEq();
-        });
+        }
       }
       if (changes[STORAGE_KEYS.defaultPlaylistId] || changes[STORAGE_KEYS.defaultPlaylistTitle]) {
         if (changes[STORAGE_KEYS.defaultPlaylistId]) {
@@ -1288,6 +1315,7 @@ class OuWaveContentApp {
     ).then((pal) => {
       if (this.currentTrack?.id === stream.track.id) {
         this.currentPalette = pal;
+        this.syncAutoAtmosphere();
         this.renderWave();
       }
     });
@@ -2191,6 +2219,60 @@ class OuWaveContentApp {
     if (this.pipPlayer.isOpen()) {
       this.pipPlayer.update(this.buildPipState());
     }
+    this.syncAutoAtmosphere(owns ? undefined : readBottomPlayerMeta()?.artworkUrl);
+  }
+
+  private applyStoredWallpaper(media: StoredWallpaperMedia | null): void {
+    if (this.bgObjectUrl) {
+      URL.revokeObjectURL(this.bgObjectUrl);
+      this.bgObjectUrl = '';
+    }
+    if (!media) {
+      this.bgMediaUrl = '';
+      this.bgIsVideo = false;
+    } else if (media.blob) {
+      const objUrl = URL.createObjectURL(media.blob);
+      this.bgObjectUrl = objUrl;
+      this.bgMediaUrl = objUrl;
+      this.bgIsVideo = media.isVideo;
+    } else if (media.dataUrl) {
+      this.bgMediaUrl = media.dataUrl;
+      this.bgIsVideo = false;
+    } else {
+      this.bgMediaUrl = '';
+      this.bgIsVideo = false;
+    }
+    this.customBg.setState(this.bgConfig, this.bgMediaUrl, this.bgIsVideo);
+    this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
+    this.renderEq();
+  }
+
+  private syncAutoAtmosphere(nativeArtworkUrl?: string): void {
+    if (!this.autoAtmosphereEnabled) {
+      this.autoAtm.setState(false, this.currentPalette, this.theme, this.oledEnabled);
+      return;
+    }
+    const owns = this.waveOwnsBottomBar && Boolean(this.currentTrack);
+    if (owns) {
+      this.autoAtm.setState(true, this.currentPalette, this.theme, this.oledEnabled);
+      return;
+    }
+    const url = nativeArtworkUrl?.trim() || '';
+    if (url && url !== this.lastNativeArtUrl) {
+      this.lastNativeArtUrl = url;
+      void extractArtworkPalette(url).then((pal) => {
+        if (this.lastNativeArtUrl === url) {
+          this.nativePalette = pal;
+          if (!this.waveOwnsBottomBar && this.autoAtmosphereEnabled) {
+            this.autoAtm.setState(true, pal, this.theme, this.oledEnabled);
+          }
+        }
+      });
+    } else if (!url && this.lastNativeArtUrl) {
+      this.lastNativeArtUrl = '';
+      this.nativePalette = DEFAULT_SC_PALETTE;
+    }
+    this.autoAtm.setState(true, this.nativePalette, this.theme, this.oledEnabled);
   }
 
   private renderWave(): void {
@@ -2271,13 +2353,16 @@ class OuWaveContentApp {
         crossfadeSeconds={this.crossfadeSeconds}
         liquidGlassConfig={this.liquidGlassConfig}
         accentColor={this.accentColor}
+        autoAtmosphereEnabled={this.autoAtmosphereEnabled}
         bgConfig={this.bgConfig}
-        bgPreviewUrl={this.bgDataUrl}
+        bgPreviewUrl={this.bgMediaUrl}
+        bgIsVideo={this.bgIsVideo}
         onChange={(next) => void this.handleEqChange(next)}
         onToggleOled={(enabled) => {
           this.oledEnabled = enabled;
           this.oledController.setState(enabled, this.theme);
-          this.customBg.setState(this.bgConfig, this.bgDataUrl);
+          this.syncAutoAtmosphere();
+          this.customBg.setState(this.bgConfig, this.bgMediaUrl, this.bgIsVideo);
           this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
           this.renderWave();
           this.renderEq();
@@ -2315,24 +2400,43 @@ class OuWaveContentApp {
           this.renderKaraoke();
           void setAccentColor(this.accentColor);
         }}
+        onToggleAutoAtmosphere={(enabled) => {
+          this.autoAtmosphereEnabled = enabled;
+          this.syncAutoAtmosphere(
+            this.waveOwnsBottomBar ? undefined : readBottomPlayerMeta()?.artworkUrl,
+          );
+          this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
+          this.renderEq();
+          void setAutoAtmosphereEnabled(enabled);
+        }}
         onChangeBgConfig={(next) => {
           this.bgConfig = sanitizeCustomBgConfig(next);
-          this.customBg.setState(this.bgConfig, this.bgDataUrl);
+          this.customBg.setState(this.bgConfig, this.bgMediaUrl, this.bgIsVideo);
+          this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
           this.renderEq();
           void setCustomBgConfig(this.bgConfig);
         }}
-        onUploadWallpaper={(dataUrl) => {
-          this.bgDataUrl = dataUrl;
-          this.bgConfig = sanitizeCustomBgConfig({ ...this.bgConfig, enabled: true, hasImage: true });
-          this.customBg.setState(this.bgConfig, dataUrl);
-          this.renderEq();
-          void saveCustomWallpaper(dataUrl).then(() => setCustomBgConfig(this.bgConfig));
+        onUploadWallpaperMedia={(media) => {
+          this.bgConfig = sanitizeCustomBgConfig({
+            ...this.bgConfig,
+            enabled: true,
+            hasImage: true,
+            mediaType: media.isVideo ? 'video' : 'image',
+          });
+          this.applyStoredWallpaper(media);
+          const savePromise = media.blob
+            ? saveCustomWallpaperMedia(media.blob, media.mimeType)
+            : saveCustomWallpaper(media.dataUrl ?? '');
+          void savePromise.then(() => setCustomBgConfig(this.bgConfig));
         }}
         onRemoveWallpaper={() => {
-          this.bgDataUrl = '';
-          this.bgConfig = sanitizeCustomBgConfig({ ...this.bgConfig, enabled: false, hasImage: false });
-          this.customBg.setState(this.bgConfig, '');
-          this.renderEq();
+          this.bgConfig = sanitizeCustomBgConfig({
+            ...this.bgConfig,
+            enabled: false,
+            hasImage: false,
+            mediaType: 'image',
+          });
+          this.applyStoredWallpaper(null);
           void clearCustomWallpaper().then(() => setCustomBgConfig(this.bgConfig));
         }}
       />,

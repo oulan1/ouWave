@@ -42,9 +42,13 @@ const TRANSPARENT_PAGE_CSS = `
     pointer-events: none;
     overflow: hidden;
   }
-  #${LAYER_ID} .ow-bg-img {
+  #${LAYER_ID} .ow-bg-img,
+  #${LAYER_ID} .ow-bg-video {
     position: absolute;
     inset: -24px;
+    width: calc(100% + 48px);
+    height: calc(100% + 48px);
+    object-fit: cover;
     background-position: center;
     background-size: cover;
     background-repeat: no-repeat;
@@ -105,21 +109,53 @@ export async function compressWallpaperFile(file: File): Promise<string> {
  */
 export class CustomBackgroundController {
   private config: CustomBackgroundConfig = { ...DEFAULT_CUSTOM_BG_CONFIG };
-  private dataUrl = '';
+  private mediaUrl = '';
+  private isVideo = false;
+  private visibilityBound = false;
 
-  setState(config: CustomBackgroundConfig, dataUrl?: string): void {
+  private handleVisibility = (): void => {
+    const video = document.querySelector<HTMLVideoElement>(`#${LAYER_ID} .ow-bg-video`);
+    if (!video) return;
+    if (document.hidden) {
+      video.pause();
+    } else if (this.config.enabled && this.isVideo) {
+      void video.play().catch(() => {});
+    }
+  };
+
+  setState(config: CustomBackgroundConfig, mediaUrl?: string, isVideo?: boolean): void {
     this.config = { ...config };
-    if (typeof dataUrl === 'string') {
-      this.dataUrl = dataUrl;
+    if (typeof mediaUrl === 'string') {
+      this.mediaUrl = mediaUrl;
+    }
+    if (typeof isVideo === 'boolean') {
+      this.isVideo = isVideo;
+    }
+    if (!this.visibilityBound) {
+      this.visibilityBound = true;
+      document.addEventListener('visibilitychange', this.handleVisibility);
     }
     this.apply();
   }
 
+  private removeLayer(): void {
+    const layer = document.getElementById(LAYER_ID);
+    if (layer) {
+      const video = layer.querySelector<HTMLVideoElement>('video');
+      if (video) {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      }
+      layer.remove();
+    }
+    document.getElementById(STYLE_ID)?.remove();
+  }
+
   private apply(): void {
-    const active = this.config.enabled && Boolean(this.dataUrl);
+    const active = this.config.enabled && Boolean(this.mediaUrl);
     if (!active) {
-      document.getElementById(LAYER_ID)?.remove();
-      document.getElementById(STYLE_ID)?.remove();
+      this.removeLayer();
       return;
     }
 
@@ -137,30 +173,66 @@ export class CustomBackgroundController {
       layer = document.createElement('div');
       layer.id = LAYER_ID;
       layer.setAttribute('aria-hidden', 'true');
-      const img = document.createElement('div');
-      img.className = 'ow-bg-img';
       const dim = document.createElement('div');
       dim.className = 'ow-bg-dim';
       const noise = document.createElement('div');
       noise.className = 'ow-bg-noise';
-      layer.appendChild(img);
       layer.appendChild(dim);
       layer.appendChild(noise);
       (document.body || document.documentElement).prepend(layer);
     }
 
-    const imgEl = layer.querySelector<HTMLDivElement>('.ow-bg-img');
-    const dimEl = layer.querySelector<HTMLDivElement>('.ow-bg-dim');
-    const noiseEl = layer.querySelector<HTMLDivElement>('.ow-bg-noise');
+    const filterCss = `brightness(${this.config.brightness}%) blur(${this.config.blurPx}px) saturate(${this.config.saturation}%)`;
+    const transformCss = `scale(${(this.config.scale / 100).toFixed(3)})`;
 
-    if (imgEl) {
-      const safeUrl = `url("${this.dataUrl.replace(/"/g, '%22')}")`;
+    if (this.isVideo) {
+      layer.querySelector('.ow-bg-img')?.remove();
+      let video = layer.querySelector<HTMLVideoElement>('.ow-bg-video');
+      if (!video) {
+        video = document.createElement('video');
+        video.className = 'ow-bg-video';
+        video.autoplay = true;
+        video.loop = true;
+        video.muted = true;
+        video.playsInline = true;
+        video.preload = 'auto';
+        layer.prepend(video);
+      }
+      if (video.getAttribute('src') !== this.mediaUrl) {
+        video.src = this.mediaUrl;
+        video.load();
+      }
+      video.style.filter = filterCss;
+      video.style.transform = transformCss;
+      if (document.hidden) {
+        video.pause();
+      } else {
+        void video.play().catch(() => {});
+      }
+    } else {
+      const oldVideo = layer.querySelector<HTMLVideoElement>('.ow-bg-video');
+      if (oldVideo) {
+        oldVideo.pause();
+        oldVideo.removeAttribute('src');
+        oldVideo.load();
+        oldVideo.remove();
+      }
+      let imgEl = layer.querySelector<HTMLDivElement>('.ow-bg-img');
+      if (!imgEl) {
+        imgEl = document.createElement('div');
+        imgEl.className = 'ow-bg-img';
+        layer.prepend(imgEl);
+      }
+      const safeUrl = `url("${this.mediaUrl.replace(/"/g, '%22')}")`;
       if (imgEl.style.backgroundImage !== safeUrl) {
         imgEl.style.backgroundImage = safeUrl;
       }
-      imgEl.style.filter = `brightness(${this.config.brightness}%) blur(${this.config.blurPx}px) saturate(${this.config.saturation}%)`;
-      imgEl.style.transform = `scale(${(this.config.scale / 100).toFixed(3)})`;
+      imgEl.style.filter = filterCss;
+      imgEl.style.transform = transformCss;
     }
+
+    const dimEl = layer.querySelector<HTMLDivElement>('.ow-bg-dim');
+    const noiseEl = layer.querySelector<HTMLDivElement>('.ow-bg-noise');
     if (dimEl) {
       dimEl.style.backgroundColor = `rgba(0, 0, 0, ${(this.config.dimOpacity / 100).toFixed(3)})`;
     }

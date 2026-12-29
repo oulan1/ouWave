@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ouWave — Моя волна для SoundCloud",
   "short_name": "ouWave",
-  "version": "4.3.2",
+  "version": "5.0.0",
   "description": "Нативная «Моя волна», встроенный 10-полосный эквалайзер, режим оптимизации ОЗУ и полный русификатор интерфейса для SoundCloud.",
   "permissions": [
     "storage",
@@ -13,6 +13,7 @@
     "https://soundcloud.com/*",
     "https://api-v2.soundcloud.com/*",
     "https://api.github.com/*",
+    "https://raw.githubusercontent.com/*",
     "https://*.sndcdn.com/*",
     "https://*.soundcloud.cloud/*",
     "https://lrclib.net/*",

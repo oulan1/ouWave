@@ -195,12 +195,26 @@ export interface LiquidGlassConfig {
 export interface CustomBackgroundConfig {
   enabled: boolean;
   hasImage: boolean;
+  mediaType?: 'image' | 'video';
   brightness: number; // 20..160 (%)
   blurPx: number; // 0..24
   dimOpacity: number; // 0..85 (%)
   noise: number; // 0..60 (%)
   saturation: number; // 0..200 (%)
   scale: number; // 100..130 (%)
+}
+
+export type BadgeIconKind = 'hammer' | 'cloud' | 'star' | 'heart' | 'crown' | 'bolt';
+
+export interface RemoteBadgeEntry {
+  icon: BadgeIconKind;
+  badgeColor: [string, string, string];
+  nameColor: string;
+  nameHoverColor: string;
+  tooltip: string;
+  tooltipBg: string;
+  tooltipBorder: string;
+  tooltipText: string;
 }
 
 export interface ExtensionSettings {
@@ -210,6 +224,7 @@ export interface ExtensionSettings {
   tasteOnlyMode: boolean;
   snowEnabled: boolean;
   oledEnabled: boolean;
+  autoAtmosphereEnabled: boolean;
   crossfadeSeconds: number;
   liquidGlassIntensity: number;
   liquidGlassConfig: LiquidGlassConfig;
@@ -228,6 +243,7 @@ export const STORAGE_KEYS = {
   tasteOnlyMode: 'ouwave_taste_only_mode',
   snowEnabled: 'ouwave_snow_enabled',
   oledEnabled: 'ouwave_oled_enabled',
+  autoAtmosphereEnabled: 'ouwave_auto_atmosphere_enabled',
   crossfadeSeconds: 'ouwave_crossfade_seconds',
   liquidGlassIntensity: 'ouwave_liquid_glass',
   liquidGlassConfig: 'ouwave_liquid_glass_config',
@@ -298,6 +314,7 @@ export type RuntimeMessage =
   | { type: 'RESET_WAVE' }
   | { type: 'NAVIGATE_SC'; path: string }
   | { type: 'FIND_EXTERNAL_ARTWORK'; title: string; artist?: string }
+  | { type: 'GET_REMOTE_BADGES'; force?: boolean }
   | { type: 'GET_POPUP_STATE' };
 
 export interface WaveDashboardData {

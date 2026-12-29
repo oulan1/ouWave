@@ -17,7 +17,7 @@ import type {
 } from '../../shared/types';
 import type { SiteTheme } from '../theme';
 import { LiquidGlassLab } from './LiquidGlassLab';
-import { ThemeStudio } from './ThemeStudio';
+import { ThemeStudio, type UploadedWallpaperMedia } from './ThemeStudio';
 
 export interface SettingsEqualizerProps {
   theme: SiteTheme;
@@ -28,16 +28,19 @@ export interface SettingsEqualizerProps {
   crossfadeSeconds: number;
   liquidGlassConfig: LiquidGlassConfig;
   accentColor: string;
+  autoAtmosphereEnabled: boolean;
   bgConfig: CustomBackgroundConfig;
   bgPreviewUrl: string;
+  bgIsVideo: boolean;
   onChange: (next: EqualizerSettings) => void;
   onToggleOled: (enabled: boolean) => void;
   onToggleSnow: (enabled: boolean) => void;
   onChangeCrossfade: (seconds: number) => void;
   onChangeLiquidGlassConfig: (next: LiquidGlassConfig) => void;
   onChangeAccent: (color: string) => void;
+  onToggleAutoAtmosphere: (enabled: boolean) => void;
   onChangeBgConfig: (next: CustomBackgroundConfig) => void;
-  onUploadWallpaper: (dataUrl: string) => void;
+  onUploadWallpaperMedia: (media: UploadedWallpaperMedia) => void;
   onRemoveWallpaper: () => void;
 }
 
@@ -56,16 +59,19 @@ export function SettingsEqualizer({
   crossfadeSeconds,
   liquidGlassConfig,
   accentColor,
+  autoAtmosphereEnabled,
   bgConfig,
   bgPreviewUrl,
+  bgIsVideo,
   onChange,
   onToggleOled,
   onToggleSnow,
   onChangeCrossfade,
   onChangeLiquidGlassConfig,
   onChangeAccent,
+  onToggleAutoAtmosphere,
   onChangeBgConfig,
-  onUploadWallpaper,
+  onUploadWallpaperMedia,
   onRemoveWallpaper,
 }: SettingsEqualizerProps) {
   const [presetName, setPresetName] = useState('');
@@ -340,11 +346,14 @@ export function SettingsEqualizer({
 
       <ThemeStudio
         accentColor={accentColor}
+        autoAtmosphereEnabled={autoAtmosphereEnabled}
         bgConfig={bgConfig}
         bgPreviewUrl={bgPreviewUrl}
+        bgIsVideo={bgIsVideo}
         onChangeAccent={onChangeAccent}
+        onToggleAutoAtmosphere={onToggleAutoAtmosphere}
         onChangeBgConfig={onChangeBgConfig}
-        onUploadWallpaper={onUploadWallpaper}
+        onUploadWallpaperMedia={onUploadWallpaperMedia}
         onRemoveWallpaper={onRemoveWallpaper}
       />
     </section>

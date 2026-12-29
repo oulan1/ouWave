@@ -1,5 +1,6 @@
 import { checkForUpdates, openExtensionsTab, performUpdate, updateBadge } from './updater';
 import { fetchExternalArtworkDirect } from '../shared/artwork-fallback';
+import { fetchRemoteBadgesDirect } from '../shared/badges-registry';
 import { getUpdateCache } from '../shared/storage';
 import { isNewerVersion } from '../shared/semver';
 import type { RuntimeMessage } from '../shared/types';
@@ -80,6 +81,13 @@ chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse
     fetchExternalArtworkDirect(msg.title, msg.artist)
       .then((url) => sendResponse({ url }))
       .catch(() => sendResponse({ url: null }));
+    return true;
+  }
+
+  if (msg.type === 'GET_REMOTE_BADGES') {
+    fetchRemoteBadgesDirect(Boolean(msg.force))
+      .then((badges) => sendResponse({ badges }))
+      .catch(() => sendResponse({ badges: null }));
     return true;
   }
 

@@ -1,15 +1,27 @@
-import { useRef } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import { ACCENT_PRESETS, DEFAULT_CUSTOM_BG_CONFIG } from '../../shared/storage';
 import type { CustomBackgroundConfig } from '../../shared/types';
 import { compressWallpaperFile } from '../custom-background';
 
+const MAX_VIDEO_BYTES = 40 * 1024 * 1024;
+
+export interface UploadedWallpaperMedia {
+  blob?: Blob;
+  dataUrl?: string;
+  mimeType: string;
+  isVideo: boolean;
+}
+
 export interface ThemeStudioProps {
   accentColor: string;
+  autoAtmosphereEnabled: boolean;
   bgConfig: CustomBackgroundConfig;
   bgPreviewUrl: string;
+  bgIsVideo: boolean;
   onChangeAccent: (color: string) => void;
+  onToggleAutoAtmosphere: (enabled: boolean) => void;
   onChangeBgConfig: (next: CustomBackgroundConfig) => void;
-  onUploadWallpaper: (dataUrl: string) => void;
+  onUploadWallpaperMedia: (media: UploadedWallpaperMedia) => void;
   onRemoveWallpaper: () => void;
 }
 
@@ -33,22 +45,60 @@ const BG_SLIDERS: BgSliderSpec[] = [
 
 export function ThemeStudio({
   accentColor,
+  autoAtmosphereEnabled,
   bgConfig,
   bgPreviewUrl,
+  bgIsVideo,
   onChangeAccent,
+  onToggleAutoAtmosphere,
   onChangeBgConfig,
-  onUploadWallpaper,
+  onUploadWallpaperMedia,
   onRemoveWallpaper,
 }: ThemeStudioProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const [uploadError, setUploadError] = useState('');
 
   const handleFile = async (file?: File | null) => {
-    if (!file || !file.type.startsWith('image/')) return;
+    setUploadError('');
+    if (!file) return;
+
+    const isVideo = file.type.startsWith('video/');
+    const isImage = file.type.startsWith('image/');
+    if (!isVideo && !isImage) {
+      setUploadError('Поддерживаются изображения (.png, .jpg, .webp, .gif) и видео (.mp4, .webm).');
+      return;
+    }
+
+    if (isVideo) {
+      if (file.size > MAX_VIDEO_BYTES) {
+        setUploadError('Видео слишком большое — максимум 40 МБ.');
+        return;
+      }
+      onUploadWallpaperMedia({
+        blob: file,
+        mimeType: file.type || 'video/mp4',
+        isVideo: true,
+      });
+      return;
+    }
+
     try {
+      if (file.type === 'image/gif') {
+        onUploadWallpaperMedia({
+          blob: file,
+          mimeType: 'image/gif',
+          isVideo: false,
+        });
+        return;
+      }
       const dataUrl = await compressWallpaperFile(file);
-      onUploadWallpaper(dataUrl);
+      onUploadWallpaperMedia({
+        dataUrl,
+        mimeType: 'image/jpeg',
+        isVideo: false,
+      });
     } catch {
-      // Ignore unreadable file
+      setUploadError('Не удалось прочитать файл.');
     }
   };
 
@@ -90,12 +140,31 @@ export function ThemeStudio({
         })}
       </div>
 
+      {/* Dynamic Ambient Atmosphere (Apple Music style) */}
+      <div class="lg-lab-header" style="margin-top:8px;">
+        <div>
+          <h3 class="eq-title" style="font-size:15px;">Автоцвет фона под трек</h3>
+          <span class="eq-sub">
+            Вся страница SoundCloud мягко перекрашивается под обложку текущего трека (поверх Liquid Glass). По умолчанию выкл.
+          </span>
+        </div>
+        <label class="eq-switch">
+          <span>{autoAtmosphereEnabled ? 'Вкл' : 'Выкл'}</span>
+          <input
+            type="checkbox"
+            checked={autoAtmosphereEnabled}
+            onChange={(e) => onToggleAutoAtmosphere((e.target as HTMLInputElement).checked)}
+          />
+          <span class="eq-switch-track" />
+        </label>
+      </div>
+
       {/* Custom Wallpaper Studio */}
       <div class="lg-lab-header" style="margin-top:8px;">
         <div>
           <h3 class="eq-title" style="font-size:15px;">Свой фон SoundCloud</h3>
           <span class="eq-sub">
-            Загрузи фото вместо однотонного фона и настрой яркость, размытие, затемнение и шум
+            Фото, GIF или анимированные обои (.mp4 / .webm до 40 МБ) с настройкой яркости, размытия, затемнения и шума
           </span>
         </div>
         <label class="eq-switch">
@@ -115,7 +184,7 @@ export function ThemeStudio({
         <input
           ref={fileRef}
           type="file"
-          accept="image/*"
+          accept="image/*,video/mp4,video/webm"
           style="display:none;"
           onChange={(e) => {
             const inp = e.target as HTMLInputElement;
@@ -128,7 +197,7 @@ export function ThemeStudio({
           class="eq-btn primary"
           onClick={() => fileRef.current?.click()}
         >
-          Загрузить фото
+          Загрузить фото / видео
         </button>
         {bgPreviewUrl && (
           <button
@@ -136,7 +205,7 @@ export function ThemeStudio({
             class="eq-btn"
             onClick={onRemoveWallpaper}
           >
-            Удалить фото
+            Удалить фон
           </button>
         )}
         <button
@@ -148,6 +217,7 @@ export function ThemeStudio({
               ...DEFAULT_CUSTOM_BG_CONFIG,
               enabled: bgConfig.enabled,
               hasImage: bgConfig.hasImage,
+              mediaType: bgConfig.mediaType,
             })
           }
         >
@@ -155,21 +225,40 @@ export function ThemeStudio({
         </button>
       </div>
 
+      {uploadError && <span class="ts-bg-error">{uploadError}</span>}
+
       {bgPreviewUrl && (
         <div class="ts-bg-preview">
-          <div
-            class="ts-bg-preview-img"
-            style={{
-              backgroundImage: `url("${bgPreviewUrl.replace(/"/g, '%22')}")`,
-              filter: `brightness(${bgConfig.brightness}%) blur(${bgConfig.blurPx}px) saturate(${bgConfig.saturation}%)`,
-              transform: `scale(${(bgConfig.scale / 100).toFixed(3)})`,
-            }}
-          />
+          {bgIsVideo ? (
+            <video
+              class="ts-bg-preview-video"
+              src={bgPreviewUrl}
+              autoplay
+              loop
+              muted
+              playsInline
+              style={{
+                filter: `brightness(${bgConfig.brightness}%) blur(${bgConfig.blurPx}px) saturate(${bgConfig.saturation}%)`,
+                transform: `scale(${(bgConfig.scale / 100).toFixed(3)})`,
+              }}
+            />
+          ) : (
+            <div
+              class="ts-bg-preview-img"
+              style={{
+                backgroundImage: `url("${bgPreviewUrl.replace(/"/g, '%22')}")`,
+                filter: `brightness(${bgConfig.brightness}%) blur(${bgConfig.blurPx}px) saturate(${bgConfig.saturation}%)`,
+                transform: `scale(${(bgConfig.scale / 100).toFixed(3)})`,
+              }}
+            />
+          )}
           <div
             class="ts-bg-preview-dim"
             style={{ backgroundColor: `rgba(0,0,0,${(bgConfig.dimOpacity / 100).toFixed(3)})` }}
           />
-          <span class="ts-bg-preview-label">Предпросмотр фона (шум: {bgConfig.noise}%)</span>
+          <span class="ts-bg-preview-label">
+            Предпросмотр {bgIsVideo ? 'видео-фона' : 'фона'} (шум: {bgConfig.noise}%)
+          </span>
         </div>
       )}
 

@@ -777,9 +777,45 @@ export async function saveSmartMix(mix: SmartMixRecord): Promise<void> {
 }
 
 const WALLPAPER_SETTINGS_KEY = 'custom_wallpaper_data_url';
+const WALLPAPER_MEDIA_KEY = 'custom_wallpaper_media';
+
+export interface StoredWallpaperMedia {
+  blob?: Blob;
+  dataUrl?: string;
+  mimeType: string;
+  isVideo: boolean;
+}
 
 export async function saveCustomWallpaper(dataUrl: string): Promise<void> {
   await setSetting(WALLPAPER_SETTINGS_KEY, dataUrl);
+  await setSetting(WALLPAPER_MEDIA_KEY, null);
+}
+
+export async function saveCustomWallpaperMedia(
+  blob: Blob,
+  mimeType: string,
+): Promise<void> {
+  const isVideo = mimeType.startsWith('video/');
+  await setSetting<StoredWallpaperMedia>(WALLPAPER_MEDIA_KEY, {
+    blob,
+    mimeType,
+    isVideo,
+  });
+  await setSetting(WALLPAPER_SETTINGS_KEY, '');
+}
+
+export async function getCustomWallpaperMedia(): Promise<StoredWallpaperMedia | null> {
+  const media = await getSetting<StoredWallpaperMedia | null>(WALLPAPER_MEDIA_KEY, null);
+  if (media && (media.blob || media.dataUrl)) return media;
+  const legacy = await getSetting<string>(WALLPAPER_SETTINGS_KEY, '');
+  if (legacy) {
+    return {
+      dataUrl: legacy,
+      mimeType: legacy.startsWith('data:image/gif') ? 'image/gif' : 'image/jpeg',
+      isVideo: legacy.startsWith('data:video/'),
+    };
+  }
+  return null;
 }
 
 export async function getCustomWallpaper(): Promise<string> {
@@ -788,6 +824,7 @@ export async function getCustomWallpaper(): Promise<string> {
 
 export async function clearCustomWallpaper(): Promise<void> {
   await setSetting(WALLPAPER_SETTINGS_KEY, '');
+  await setSetting(WALLPAPER_MEDIA_KEY, null);
 }
 
 export async function resetAllWaveData(options?: { preserveBaseline?: boolean }): Promise<void> {

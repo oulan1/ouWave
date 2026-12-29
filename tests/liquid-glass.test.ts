@@ -98,6 +98,7 @@ describe('Liquid Glass math port (ybouane/liquidglass)', () => {
     expect(bg).toEqual({
       enabled: true,
       hasImage: true,
+      mediaType: 'image',
       brightness: 160,
       blurPx: 0,
       dimOpacity: 85,
@@ -105,5 +106,6 @@ describe('Liquid Glass math port (ybouane/liquidglass)', () => {
       saturation: 200,
       scale: 100,
     });
+    expect(sanitizeCustomBgConfig({ mediaType: 'video' }).mediaType).toBe('video');
   });
 });
