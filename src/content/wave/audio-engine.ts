@@ -78,8 +78,10 @@ export class WaveAudioPlayer {
   private activeIdx: 0 | 1 = 0;
   private fadingOutIdx: 0 | 1 | null = null;
   private fadeTimer: number | null = null;
+  private fadeCleanupTimer: number | null = null;
   private fadeSeq = 0;
   private crossfadeSeconds = 0;
+  private userPaused = false;
 
   private eqEngine: EqualizerAudioEngine | null = null;
   private eqSettings: EqualizerSettings = DEFAULT_EQ_SETTINGS;
@@ -335,6 +337,10 @@ export class WaveAudioPlayer {
       clearInterval(this.fadeTimer);
       this.fadeTimer = null;
     }
+    if (this.fadeCleanupTimer !== null) {
+      clearTimeout(this.fadeCleanupTimer);
+      this.fadeCleanupTimer = null;
+    }
     if (this.fadingOutIdx !== null) {
       this.cleanupDeck(this.decks[this.fadingOutIdx]);
       this.fadingOutIdx = null;
@@ -465,10 +471,12 @@ export class WaveAudioPlayer {
           void this.attachStreamToDeck(deck, stream, autoplay, true, initialGain);
         } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
           hls.recoverMediaError();
-        } else if (deck === this.activeDeck) {
+        } else if (deck === this.activeDeck || this.fadingOutIdx !== null) {
           deck.loading = false;
-          this.emitState();
-          this.callbacks.onError('Ошибка HLS-потока. Переключаюсь дальше…');
+          if (deck === this.activeDeck) {
+            this.emitState();
+            this.callbacks.onError('Ошибка HLS-потока. Переключаюсь дальше…');
+          }
         }
       });
 
@@ -488,14 +496,33 @@ export class WaveAudioPlayer {
     this.applyDeckLevel(deck, initialGain);
 
     if (autoplay) {
+      this.userPaused = false;
       if (this.eqEngine) {
         await this.eqEngine.resume();
       }
       try {
         await deck.audio.play();
-      } catch {
+      } catch (err) {
+        // Retry once in case Chromium transiently interrupted play() in a background tab
+        const errName = err instanceof Error ? err.name : '';
+        if (!this.userPaused && errName !== 'NotAllowedError') {
+          await new Promise((r) => setTimeout(r, 180));
+          try {
+            if (!this.userPaused && deck === this.activeDeck) {
+              await deck.audio.play();
+              return;
+            }
+          } catch {
+            // Fall through cleanly
+          }
+        }
         deck.loading = false;
-        if (deck === this.activeDeck) this.emitState();
+        if (deck === this.activeDeck) {
+          this.emitState();
+          if (!this.userPaused && errName !== 'NotAllowedError') {
+            this.callbacks.onError('Поток прервался в фоне. Переключаюсь дальше…');
+          }
+        }
       }
     }
   }
@@ -513,49 +540,80 @@ export class WaveAudioPlayer {
 
   private waitForDeckReady(deck: AudioDeck, seq: number, timeoutMs = 4500): Promise<void> {
     if (deck.audio.readyState >= 2) return Promise.resolve();
+    // Use native media events so Chromium background tab throttling while gaming never stalls crossfade!
     return new Promise((resolve) => {
-      const started = Date.now();
-      const poll = window.setInterval(() => {
-        if (seq !== this.fadeSeq || deck.audio.readyState >= 2 || Date.now() - started >= timeoutMs) {
-          clearInterval(poll);
-          resolve();
-        }
-      }, 60);
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        deck.audio.removeEventListener('loadeddata', onEvent);
+        deck.audio.removeEventListener('canplay', onEvent);
+        deck.audio.removeEventListener('error', onEvent);
+        resolve();
+      };
+      const onEvent = () => finish();
+      const timer = window.setTimeout(finish, timeoutMs);
+      deck.audio.addEventListener('loadeddata', onEvent, { once: true });
+      deck.audio.addEventListener('canplay', onEvent, { once: true });
+      deck.audio.addEventListener('error', onEvent, { once: true });
+      if (seq !== this.fadeSeq) finish();
     });
   }
 
   private waitForOutgoingWindow(outgoing: AudioDeck, fadeSec: number, seq: number): Promise<void> {
     if (fadeSec < 1.5) return Promise.resolve();
+    const check = (): boolean => {
+      if (seq !== this.fadeSeq || outgoing.audio.paused || outgoing.audio.ended) return true;
+      const dur = this.getDeckDuration(outgoing);
+      return !Number.isFinite(dur) || dur <= 0 || dur - outgoing.audio.currentTime <= fadeSec + 0.15;
+    };
+    if (check()) return Promise.resolve();
+    // Event-driven wait (timeupdate + ended) immune to background setInterval throttling!
     return new Promise((resolve) => {
-      const poll = window.setInterval(() => {
-        if (seq !== this.fadeSeq || outgoing.audio.paused || outgoing.audio.ended) {
-          clearInterval(poll);
-          resolve();
-          return;
-        }
-        const dur = this.getDeckDuration(outgoing);
-        if (!Number.isFinite(dur) || dur <= 0 || dur - outgoing.audio.currentTime <= fadeSec + 0.1) {
-          clearInterval(poll);
-          resolve();
-        }
-      }, 75);
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(fallbackTimer);
+        outgoing.audio.removeEventListener('timeupdate', onTick);
+        outgoing.audio.removeEventListener('ended', finish);
+        outgoing.audio.removeEventListener('pause', finish);
+        resolve();
+      };
+      const onTick = () => {
+        if (check()) finish();
+      };
+      const dur = this.getDeckDuration(outgoing);
+      const maxWaitMs = Number.isFinite(dur) && dur > 0
+        ? Math.max(500, (dur - outgoing.audio.currentTime) * 1000)
+        : 6000;
+      const fallbackTimer = window.setTimeout(finish, maxWaitMs);
+      outgoing.audio.addEventListener('timeupdate', onTick);
+      outgoing.audio.addEventListener('ended', finish, { once: true });
+      outgoing.audio.addEventListener('pause', finish, { once: true });
     });
   }
 
-  private waitForDeckPlaying(deck: AudioDeck, seq: number, timeoutMs = 350): Promise<void> {
+  private waitForDeckPlaying(deck: AudioDeck, seq: number, timeoutMs = 450): Promise<void> {
     if (!deck.audio.paused && deck.audio.currentTime > 0.005) return Promise.resolve();
     return new Promise((resolve) => {
-      const started = Date.now();
-      const poll = window.setInterval(() => {
-        if (
-          seq !== this.fadeSeq ||
-          (!deck.audio.paused && deck.audio.currentTime > 0.005) ||
-          Date.now() - started >= timeoutMs
-        ) {
-          clearInterval(poll);
-          resolve();
-        }
-      }, 25);
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        deck.audio.removeEventListener('playing', finish);
+        deck.audio.removeEventListener('timeupdate', onTime);
+        resolve();
+      };
+      const onTime = () => {
+        if (deck.audio.currentTime > 0.005 || seq !== this.fadeSeq) finish();
+      };
+      const timer = window.setTimeout(finish, timeoutMs);
+      deck.audio.addEventListener('playing', finish, { once: true });
+      deck.audio.addEventListener('timeupdate', onTime);
+      if (seq !== this.fadeSeq) finish();
     });
   }
 
@@ -604,6 +662,7 @@ export class WaveAudioPlayer {
     if (seq !== this.fadeSeq) return;
 
     // 3. Start incoming silently and verify audio frames are actually advancing before fading
+    if (this.userPaused) return;
     this.applyDeckLevel(incoming, 0, true);
     if (this.eqEngine) {
       await this.eqEngine.resume();
@@ -613,13 +672,33 @@ export class WaveAudioPlayer {
     } catch {
       // Ignore if seekable not ready
     }
+    let playOk = false;
     try {
       await incoming.audio.play();
+      playOk = true;
     } catch {
-      // Fall through cleanly
+      // Retry once cleanly in background tab
+      await new Promise((r) => setTimeout(r, 120));
+      try {
+        if (seq === this.fadeSeq && !this.userPaused) {
+          await incoming.audio.play();
+          playOk = true;
+        }
+      } catch {
+        playOk = false;
+      }
     }
-    await this.waitForDeckPlaying(incoming, seq, 350);
-    if (seq !== this.fadeSeq) return;
+    if (seq !== this.fadeSeq || this.userPaused) return;
+    if (!playOk && incoming.audio.paused) {
+      // Never kill outgoing into silence — advance cleanly via normal loadStream fallback!
+      this.fadingOutIdx = null;
+      this.activeIdx = incomingIdx;
+      onFadeStart?.();
+      await this.loadStream(stream, true, !incoming.audioReactive);
+      return;
+    }
+    await this.waitForDeckPlaying(incoming, seq, 450);
+    if (seq !== this.fadeSeq || this.userPaused) return;
 
     // 4. Switch active deck, notify UI, and run equal-power fade!
     const outEnded = outgoing.audio.ended || outgoing.audio.paused;
@@ -658,6 +737,28 @@ export class WaveAudioPlayer {
 
     const startedAt = Date.now();
     const durationMs = Math.max(250, actualFadeSec * 1000);
+    const finishFade = () => {
+      if (seq !== this.fadeSeq) return;
+      if (this.fadeTimer !== null) {
+        clearInterval(this.fadeTimer);
+        this.fadeTimer = null;
+      }
+      if (this.fadeCleanupTimer !== null) {
+        clearTimeout(this.fadeCleanupTimer);
+        this.fadeCleanupTimer = null;
+      }
+      if (!outEnded) {
+        this.cleanupDeck(outgoing);
+      }
+      this.fadingOutIdx = null;
+      this.applyDeckLevel(incoming, 1, true);
+      if (incoming.audio.paused && !this.userPaused) {
+        void incoming.audio.play().catch(() => {});
+      }
+    };
+
+    // Single timeout guarantees outgoing cleanup even if Chrome throttles setInterval in background games
+    this.fadeCleanupTimer = window.setTimeout(finishFade, durationMs + 120);
 
     this.fadeTimer = window.setInterval(() => {
       if (seq !== this.fadeSeq) {
@@ -679,20 +780,13 @@ export class WaveAudioPlayer {
       }
 
       if (p >= 1) {
-        if (this.fadeTimer !== null) {
-          clearInterval(this.fadeTimer);
-          this.fadeTimer = null;
-        }
-        if (!outEnded) {
-          this.cleanupDeck(outgoing);
-        }
-        this.fadingOutIdx = null;
-        this.applyDeckLevel(incoming, 1, true);
+        finishFade();
       }
     }, 35);
   }
 
   async play(): Promise<void> {
+    this.userPaused = false;
     if (this.eqEngine) {
       await this.eqEngine.resume();
     }
@@ -705,6 +799,7 @@ export class WaveAudioPlayer {
   }
 
   pause(): void {
+    this.userPaused = true;
     this.cancelCrossfade();
     this.activeDeck.audio.pause();
     this.emitState();

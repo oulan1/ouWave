@@ -1337,26 +1337,38 @@ class OuWaveContentApp {
   private async handleAutoCrossfade(remainingSeconds: number): Promise<void> {
     if (this.crossfadeInProgress || this.crossfadeSeconds < 2) return;
     this.crossfadeInProgress = true;
+    const startSeq = this.navSeq;
+    let handedOff = false;
     try {
-      await this.finalizeCurrentTrackScoring();
+      void this.finalizeCurrentTrackScoring();
       if (this.currentStream && this.historyCursor === -1) {
         this.hotCache.putPrevious(this.currentStream);
       }
       if (this.queue.length < 3) {
         await this.rebuildQueue();
       }
+      if (startSeq !== this.navSeq) return;
       let nextStream: ResolvedTrackStream | null = null;
       while (this.queue.length > 0 && !nextStream) {
         const candidate = this.queue.shift()!;
         const preloaded = this.hotCache.consumePreloadedNext(candidate.id);
         nextStream = preloaded ?? (await resolveTrackStream(candidate, this.session));
       }
+      if (startSeq !== this.navSeq) return;
       if (nextStream) {
+        handedOff = true;
         await this.activateStream(nextStream, true, Math.min(this.crossfadeSeconds, remainingSeconds));
         void this.preloadNextStream();
       }
     } finally {
       this.crossfadeInProgress = false;
+      // Never leave «Моя волна» silently stopped if background crossfade aborted or stream was unavailable!
+      if (
+        startSeq === this.navSeq &&
+        (!handedOff || (this.player && !this.player.isCrossfading() && this.player.audio.ended))
+      ) {
+        void this.playNext(true);
+      }
     }
   }
 
