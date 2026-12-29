@@ -1,6 +1,18 @@
 import type { ResolvedTrackStream, SessionHistoryItem } from './types';
 
 export const MAX_HOT_PREVIOUS = 3;
+export const STREAM_TTL_MS = 10 * 60 * 1000;
+
+/** Signed SoundCloud media URLs expire quickly; reject stale cached entries. */
+export function isStreamFresh(
+  entry: ResolvedTrackStream | null | undefined,
+  now = Date.now(),
+  ttlMs = STREAM_TTL_MS,
+): boolean {
+  if (!entry || !entry.streamUrl) return false;
+  if (!Number.isFinite(entry.resolvedAt) || entry.resolvedAt <= 0) return false;
+  return now - entry.resolvedAt < ttlMs;
+}
 
 /**
  * Keeps strictly at most 3 resolved previous streams in RAM (no decoded audio buffers),
@@ -38,6 +50,10 @@ export class HotHistoryCache {
   getHot(trackId: number): ResolvedTrackStream | null {
     const found = this.hot.get(trackId);
     if (!found) return null;
+    if (!isStreamFresh(found)) {
+      this.hot.delete(trackId);
+      return null;
+    }
     // Refresh recency
     this.hot.delete(trackId);
     this.hot.set(trackId, found);
@@ -61,11 +77,19 @@ export class HotHistoryCache {
   }
 
   getPreloadedNext(): ResolvedTrackStream | null {
+    if (this.preloadedNext && !isStreamFresh(this.preloadedNext)) {
+      this.preloadedNext = null;
+      return null;
+    }
     return this.preloadedNext;
   }
 
   consumePreloadedNext(trackId?: number): ResolvedTrackStream | null {
     if (!this.preloadedNext) return null;
+    if (!isStreamFresh(this.preloadedNext)) {
+      this.preloadedNext = null;
+      return null;
+    }
     if (trackId !== undefined && this.preloadedNext.track.id !== trackId) return null;
     const item = this.preloadedNext;
     this.preloadedNext = null;

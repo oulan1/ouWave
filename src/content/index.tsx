@@ -207,6 +207,12 @@ class OuWaveContentApp {
   private nativePalette: WavePalette = DEFAULT_SC_PALETTE;
   private lastNativeArtUrl = '';
   private crossfadeInProgress = false;
+  private waveUserStopped = true;
+  private retryTimer: number | null = null;
+  private retryAttempt = 0;
+  private freshRefreshTrackId: number | null = null;
+  private freshRefreshCount = 0;
+  private lastFreshRefreshAt = 0;
   private navSeq = 0;
   private lastPrevClickAt = 0;
   private preloadingQueue = false;
@@ -743,6 +749,9 @@ class OuWaveContentApp {
           this.currentTime = s.currentTime;
           this.duration = s.duration;
           this.buffered = s.buffered;
+          if (s.playing && s.currentTime > 0.5) {
+            this.clearPlaybackRetry();
+          }
           this.renderWave();
         },
         onEnded: () => {
@@ -750,7 +759,12 @@ class OuWaveContentApp {
         },
         onError: (msg) => {
           this.showStatus(msg, 3500);
-          void this.playNext(true);
+          if (!this.waveUserStopped) {
+            void this.playNext(true);
+          }
+        },
+        onStreamStuck: (info) => {
+          void this.handleStreamStuck(info.reason, info.currentTime);
         },
         onSeekBack: (deltaSec) => {
           void this.handleSeekBack(deltaSec);
@@ -760,6 +774,14 @@ class OuWaveContentApp {
         },
         onNextAction: () => {
           void this.playNext(false);
+        },
+        onPauseAction: () => {
+          this.waveUserStopped = true;
+          this.clearPlaybackRetry();
+        },
+        onPlayAction: () => {
+          this.waveUserStopped = false;
+          this.clearPlaybackRetry();
         },
         onRequestCrossfade: (remainingSec) => {
           void this.handleAutoCrossfade(remainingSec);
@@ -811,6 +833,8 @@ class OuWaveContentApp {
       }
       case 'NATIVE_PLAYING':
         // Mutual pause: SC native player started -> softly pause My Wave and release bottom player/track hero
+        this.waveUserStopped = true;
+        this.clearPlaybackRetry();
         this.waveOwnsBottomBar = false;
         this.bottomSync.release();
         this.trackPageSync.release();
@@ -1388,6 +1412,8 @@ class OuWaveContentApp {
       this.crossfadeInProgress = false;
       // Never leave «Моя волна» silently stopped if background crossfade aborted or stream was unavailable!
       if (
+        !this.waveUserStopped &&
+        !this.player?.isUserPaused() &&
         startSeq === this.navSeq &&
         (!handedOff || (this.player && !this.player.isCrossfading() && this.player.audio.ended))
       ) {
@@ -1396,16 +1422,77 @@ class OuWaveContentApp {
     }
   }
 
+  private clearPlaybackRetry(): void {
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    this.retryAttempt = 0;
+  }
+
+  private schedulePlaybackRetry(): void {
+    if (this.waveUserStopped || this.retryTimer !== null || this.retryAttempt >= 8) return;
+    const delays = [1500, 3000, 5000, 8000];
+    const delay = delays[Math.min(this.retryAttempt, delays.length - 1)];
+    this.retryAttempt += 1;
+    this.retryTimer = window.setTimeout(() => {
+      this.retryTimer = null;
+      if (!this.waveUserStopped && !this.player?.isUserPaused() && !this.playing) {
+        void this.playNext(true);
+      }
+    }, delay);
+  }
+
+  private async handleStreamStuck(
+    reason: 'error' | 'stalled' | 'expired',
+    savedTime: number,
+  ): Promise<void> {
+    if (this.waveUserStopped) return;
+    const track = this.currentTrack;
+    const mySeq = this.navSeq;
+    const now = Date.now();
+    const canRefreshSameTrack =
+      Boolean(track) &&
+      (this.freshRefreshTrackId !== track!.id ||
+        (this.freshRefreshCount < 3 && now - this.lastFreshRefreshAt > 15_000));
+
+    if (track && canRefreshSameTrack) {
+      const prevSame = this.freshRefreshTrackId === track.id;
+      this.freshRefreshTrackId = track.id;
+      this.freshRefreshCount = prevSame ? this.freshRefreshCount + 1 : 1;
+      this.lastFreshRefreshAt = now;
+      const fresh =
+        (await resolveTrackStream(track, this.session)) ??
+        (await resolveTrackById(track.id, this.session));
+      if (mySeq !== this.navSeq || this.waveUserStopped) return;
+      if (fresh) {
+        this.currentStream = fresh;
+        const player = this.ensurePlayer();
+        await player.loadStream(fresh, true, false, reason === 'expired' || reason === 'stalled' ? savedTime : 0);
+        return;
+      }
+    }
+
+    this.showStatus('Поток прервался. Переключаюсь на следующий трек…', 3000);
+    await this.playNext(true);
+  }
+
   private async activateStream(
     stream: ResolvedTrackStream,
     pushToHistory: boolean,
     fadeSeconds = 0,
   ): Promise<void> {
+    this.waveUserStopped = false;
     const player = this.ensurePlayer();
     // Mutual pause native SC player
     this.postToMain({ type: 'PAUSE_NATIVE' });
 
     const commitUiState = async () => {
+      if (this.freshRefreshTrackId !== stream.track.id) {
+        this.freshRefreshTrackId = stream.track.id;
+        this.freshRefreshCount = 0;
+        this.lastFreshRefreshAt = 0;
+      }
       this.currentTrack = stream.track;
       this.currentStream = stream;
       this.waveOwnsBottomBar = true;
@@ -1475,13 +1562,19 @@ class OuWaveContentApp {
 
   private async handleTogglePlay(): Promise<void> {
     if (!this.currentTrack) {
+      this.waveUserStopped = false;
+      this.clearPlaybackRetry();
       await this.playNext(true);
       return;
     }
     const player = this.ensurePlayer();
     if (this.playing) {
+      this.waveUserStopped = true;
+      this.clearPlaybackRetry();
       player.pause();
     } else {
+      this.waveUserStopped = false;
+      this.clearPlaybackRetry();
       // Mutual pause native SC player when resuming My Wave
       this.waveOwnsBottomBar = true;
       this.postToMain({ type: 'PAUSE_NATIVE' });
@@ -1503,6 +1596,10 @@ class OuWaveContentApp {
   }
 
   private async playNext(fromEnd: boolean): Promise<void> {
+    if (!fromEnd) {
+      this.waveUserStopped = false;
+      this.clearPlaybackRetry();
+    }
     const mySeq = ++this.navSeq;
     this.crossfadeInProgress = false;
 
@@ -1545,7 +1642,8 @@ class OuWaveContentApp {
 
     if (this.queue.length === 0) {
       this.loading = false;
-      this.showStatus('Ожидание сессии SoundCloud… Обновите ленту или подождите секунду', 3800);
+      this.showStatus('Ожидание сессии SoundCloud… Повторю попытку', 3800);
+      this.schedulePlaybackRetry();
       return;
     }
 
@@ -1571,6 +1669,7 @@ class OuWaveContentApp {
       this.loading = false;
       this.showStatus('Не удалось получить поток — обновляю очередь…', 3000);
       await this.rebuildQueue();
+      this.schedulePlaybackRetry();
       return;
     }
 

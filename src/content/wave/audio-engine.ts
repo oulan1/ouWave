@@ -6,6 +6,43 @@ import type {
   ResolvedTrackStream,
 } from '../../shared/types';
 
+export type StreamStuckReason = 'error' | 'stalled' | 'expired';
+
+export type PlaybackRecoveryAction = 'none' | 'resume' | 'recover_hls' | 'refresh_stream';
+
+export interface PlaybackRecoveryInput {
+  userPaused: boolean;
+  ended: boolean;
+  hasStream: boolean;
+  crossfading: boolean;
+  pausedUnexpectedly: boolean;
+  pauseAttempts: number;
+  stallMs: number;
+  hlsRecoverCooldownOk: boolean;
+}
+
+export const MAX_PAUSE_RECOVERY_ATTEMPTS = 4;
+export const STALL_RECOVER_MS = 7_000;
+export const STALL_REFRESH_MS = 15_000;
+export const HLS_RECOVER_COOLDOWN_MS = 5_000;
+
+/** Pure watchdog policy so playback never stays silently paused or stalled in background tabs. */
+export function decidePlaybackRecovery(input: PlaybackRecoveryInput): PlaybackRecoveryAction {
+  if (input.userPaused || input.ended || !input.hasStream || input.crossfading) {
+    return 'none';
+  }
+  if (input.pausedUnexpectedly && input.pauseAttempts < MAX_PAUSE_RECOVERY_ATTEMPTS) {
+    return 'resume';
+  }
+  if (input.stallMs >= STALL_REFRESH_MS) {
+    return 'refresh_stream';
+  }
+  if (input.stallMs >= STALL_RECOVER_MS && input.hlsRecoverCooldownOk) {
+    return 'recover_hls';
+  }
+  return 'none';
+}
+
 export interface WaveAudioCallbacks {
   onStateChange: (state: {
     playing: boolean;
@@ -17,9 +54,12 @@ export interface WaveAudioCallbacks {
   }) => void;
   onEnded: () => void;
   onError: (msg: string) => void;
+  onStreamStuck?: (info: { reason: StreamStuckReason; currentTime: number }) => void;
   onSeekBack: (deltaSeconds: number) => void;
   onPrevAction: () => void;
   onNextAction: () => void;
+  onPauseAction?: () => void;
+  onPlayAction?: () => void;
   onRequestCrossfade?: (remainingSeconds: number) => void;
 }
 
@@ -65,6 +105,8 @@ interface AudioDeck {
   gainNode: GainNode | null;
   stream: ResolvedTrackStream | null;
   retriedWithoutCors: boolean;
+  hlsNetRetries: number;
+  hlsMediaRetries: number;
   audioReactive: boolean;
   loading: boolean;
   maxObservedTime: number;
@@ -81,7 +123,19 @@ export class WaveAudioPlayer {
   private fadeCleanupTimer: number | null = null;
   private fadeSeq = 0;
   private crossfadeSeconds = 0;
-  private userPaused = false;
+  private userPaused = true;
+  private watchdogTimer: number | null = null;
+  private pauseRecoveryTimer: number | null = null;
+  private pauseRecoveryCount = 0;
+  private lastProgressAt = 0;
+  private lastProgressTime = 0;
+  private lastHlsRecoverAt = 0;
+  private stuckReported = false;
+  private readonly onVisibilityOrFocus = (): void => {
+    if (!document.hidden) {
+      this.runWatchdogCheck();
+    }
+  };
 
   private eqEngine: EqualizerAudioEngine | null = null;
   private eqSettings: EqualizerSettings = DEFAULT_EQ_SETTINGS;
@@ -100,6 +154,8 @@ export class WaveAudioPlayer {
 
     this.decks = [this.createDeck(0), this.createDeck(1)];
     this.bindMediaSession();
+    document.addEventListener('visibilitychange', this.onVisibilityOrFocus);
+    window.addEventListener('focus', this.onVisibilityOrFocus);
   }
 
   get audio(): HTMLAudioElement {
@@ -126,6 +182,8 @@ export class WaveAudioPlayer {
       gainNode: null,
       stream: null,
       retriedWithoutCors: false,
+      hlsNetRetries: 0,
+      hlsMediaRetries: 0,
       audioReactive: false,
       loading: false,
       maxObservedTime: 0,
@@ -149,6 +207,10 @@ export class WaveAudioPlayer {
 
   isCrossfading(): boolean {
     return this.fadingOutIdx !== null;
+  }
+
+  isUserPaused(): boolean {
+    return this.userPaused;
   }
 
   private getDeckDuration(deck: AudioDeck): number {
@@ -180,11 +242,20 @@ export class WaveAudioPlayer {
 
     deck.audio.addEventListener('play', () => {
       deck.lastTickTime = deck.audio.currentTime;
-      if (isCurrent()) this.emitState();
+      if (isCurrent()) {
+        this.markProgress(deck.audio.currentTime);
+        this.startWatchdog();
+        this.emitState();
+      }
     });
     deck.audio.addEventListener('pause', () => {
       deck.lastTickTime = null;
-      if (isCurrent()) this.emitState();
+      if (isCurrent()) {
+        this.emitState();
+        if (!this.userPaused && !deck.audio.ended && this.fadingOutIdx === null && deck.stream) {
+          this.schedulePauseRecovery(deck, index);
+        }
+      }
     });
     deck.audio.addEventListener('waiting', () => {
       deck.loading = true;
@@ -192,11 +263,18 @@ export class WaveAudioPlayer {
     });
     deck.audio.addEventListener('playing', () => {
       deck.loading = false;
-      if (isCurrent()) this.emitState();
+      if (isCurrent()) {
+        this.markProgress(deck.audio.currentTime);
+        this.startWatchdog();
+        this.emitState();
+      }
     });
     deck.audio.addEventListener('canplay', () => {
       deck.loading = false;
       if (isCurrent()) this.emitState();
+    });
+    deck.audio.addEventListener('seeked', () => {
+      if (isCurrent()) this.markProgress(deck.audio.currentTime);
     });
     deck.audio.addEventListener('timeupdate', () => {
       const nowT = deck.audio.currentTime;
@@ -210,6 +288,13 @@ export class WaveAudioPlayer {
       deck.lastTickTime = nowT;
 
       if (!isCurrent()) return;
+
+      if (Math.abs(nowT - this.lastProgressTime) >= 0.05) {
+        this.markProgress(nowT);
+        if (deck.listenedSeconds > 1.5) {
+          this.pauseRecoveryCount = 0;
+        }
+      }
 
       // Pre-buffer next track early (crossfadeSeconds + 4s) so the fade starts cleanly at EXACTLY crossfadeSeconds left!
       const duration = this.getDeckDuration(deck);
@@ -233,19 +318,21 @@ export class WaveAudioPlayer {
         this.cleanupDeck(deck);
         return;
       }
+      this.stopWatchdog();
       this.callbacks.onEnded();
     });
     deck.audio.addEventListener('error', () => {
       if (deck.stream && !deck.retriedWithoutCors) {
         deck.retriedWithoutCors = true;
         deck.audioReactive = false;
-        void this.attachStreamToDeck(deck, deck.stream, true, true, isCurrent() ? 1 : 0);
+        const resumeAt = deck.audio.currentTime || 0;
+        void this.attachStreamToDeck(deck, deck.stream, !this.userPaused, true, isCurrent() ? 1 : 0, resumeAt);
         return;
       }
       deck.loading = false;
       if (isCurrent()) {
         this.emitState();
-        this.callbacks.onError('Не удалось воспроизвести поток. Пробую следующий трек…');
+        this.reportStreamStuck('error', deck.audio.currentTime || 0);
       }
     });
   }
@@ -255,10 +342,12 @@ export class WaveAudioPlayer {
     const ms = navigator.mediaSession;
     try {
       ms.setActionHandler('play', () => {
+        this.callbacks.onPlayAction?.();
         void this.play();
       });
       ms.setActionHandler('pause', () => {
         this.pause();
+        this.callbacks.onPauseAction?.();
       });
       ms.setActionHandler('previoustrack', () => {
         this.callbacks.onPrevAction();
@@ -391,7 +480,142 @@ export class WaveAudioPlayer {
     return this.currentAbort.signal;
   }
 
+  private async safeResumeAudioContext(timeoutMs = 400): Promise<void> {
+    if (!this.eqEngine || this.eqEngine.context.state === 'running') return;
+    let timer: number | undefined;
+    try {
+      await Promise.race([
+        this.eqEngine.resume(),
+        new Promise<void>((resolve) => {
+          timer = window.setTimeout(resolve, timeoutMs);
+        }),
+      ]);
+    } catch {
+      // Never block playback if Chromium suspends AudioContext in background games
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
+  private markProgress(timeSec: number): void {
+    this.lastProgressAt = Date.now();
+    this.lastProgressTime = timeSec;
+    this.stuckReported = false;
+  }
+
+  private reportStreamStuck(reason: StreamStuckReason, currentTime: number): void {
+    if (this.stuckReported) return;
+    this.stuckReported = true;
+    if (this.callbacks.onStreamStuck) {
+      this.callbacks.onStreamStuck({ reason, currentTime });
+    } else {
+      this.callbacks.onError('Не удалось воспроизвести поток. Пробую следующий трек…');
+    }
+  }
+
+  private clearPauseRecovery(): void {
+    if (this.pauseRecoveryTimer !== null) {
+      clearTimeout(this.pauseRecoveryTimer);
+      this.pauseRecoveryTimer = null;
+    }
+  }
+
+  private schedulePauseRecovery(deck: AudioDeck, index: 0 | 1): void {
+    if (this.pauseRecoveryTimer !== null || this.pauseRecoveryCount >= MAX_PAUSE_RECOVERY_ATTEMPTS) {
+      return;
+    }
+    this.pauseRecoveryTimer = window.setTimeout(() => {
+      this.pauseRecoveryTimer = null;
+      if (
+        this.userPaused ||
+        this.activeIdx !== index ||
+        this.fadingOutIdx !== null ||
+        !deck.stream ||
+        !deck.audio.paused ||
+        deck.audio.ended
+      ) {
+        return;
+      }
+      this.pauseRecoveryCount += 1;
+      void (async () => {
+        await this.safeResumeAudioContext();
+        try {
+          if (!this.userPaused && this.activeIdx === index && deck.stream && deck.audio.paused) {
+            await deck.audio.play();
+          }
+        } catch (err) {
+          const errName = err instanceof Error ? err.name : '';
+          if (errName === 'NotAllowedError') return;
+          if (this.pauseRecoveryCount >= MAX_PAUSE_RECOVERY_ATTEMPTS && this.activeIdx === index) {
+            this.reportStreamStuck('error', deck.audio.currentTime || 0);
+          }
+        }
+      })();
+    }, 250);
+  }
+
+  private startWatchdog(): void {
+    if (this.watchdogTimer !== null) return;
+    this.watchdogTimer = window.setInterval(() => this.runWatchdogCheck(), 2500);
+  }
+
+  private stopWatchdog(): void {
+    if (this.watchdogTimer !== null) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+    this.clearPauseRecovery();
+  }
+
+  private runWatchdogCheck(): void {
+    const deck = this.activeDeck;
+    if (this.userPaused || !deck.stream) {
+      this.stopWatchdog();
+      return;
+    }
+    if (this.eqEngine && this.eqEngine.context.state === 'suspended') {
+      void this.safeResumeAudioContext();
+    }
+    const now = Date.now();
+    if (this.lastProgressAt === 0) {
+      this.markProgress(deck.audio.currentTime || 0);
+      return;
+    }
+    const action = decidePlaybackRecovery({
+      userPaused: this.userPaused,
+      ended: deck.audio.ended,
+      hasStream: Boolean(deck.stream),
+      crossfading: this.fadingOutIdx !== null,
+      pausedUnexpectedly: deck.audio.paused,
+      pauseAttempts: this.pauseRecoveryCount,
+      stallMs: now - this.lastProgressAt,
+      hlsRecoverCooldownOk: now - this.lastHlsRecoverAt >= HLS_RECOVER_COOLDOWN_MS,
+    });
+    if (action === 'resume') {
+      this.schedulePauseRecovery(deck, this.activeIdx);
+    } else if (action === 'recover_hls') {
+      this.lastHlsRecoverAt = now;
+      if (deck.hls) {
+        try {
+          deck.hls.startLoad(deck.audio.currentTime || -1);
+          if (deck.audio.readyState < 2) {
+            deck.hls.recoverMediaError();
+          }
+        } catch {
+          // Wait for refresh_stream escalation
+        }
+      }
+      if (deck.audio.paused && !this.userPaused) {
+        void deck.audio.play().catch(() => {});
+      }
+    } else if (action === 'refresh_stream') {
+      this.reportStreamStuck('stalled', deck.audio.currentTime || 0);
+    }
+  }
+
   private cleanupDeck(deck: AudioDeck): void {
+    // Clear stream BEFORE pausing so the unexpected-pause recovery hook never fires on intentional cleanup
+    deck.stream = null;
     if (deck.hls) {
       try {
         deck.hls.destroy();
@@ -407,8 +631,9 @@ export class WaveAudioPlayer {
     } catch {
       // Ignore
     }
-    deck.stream = null;
     deck.loading = false;
+    deck.hlsNetRetries = 0;
+    deck.hlsMediaRetries = 0;
     deck.crossfadeRequested = false;
     deck.lastTickTime = null;
     deck.maxObservedTime = 0;
@@ -417,6 +642,7 @@ export class WaveAudioPlayer {
 
   /** Strict memory cleanup before switching tracks */
   cleanupCurrentBuffer(): void {
+    this.stopWatchdog();
     this.cancelCrossfade();
     this.cleanupDeck(this.decks[0]);
     this.cleanupDeck(this.decks[1]);
@@ -437,11 +663,13 @@ export class WaveAudioPlayer {
     autoplay: boolean,
     disableCors: boolean,
     initialGain: number,
+    startSeconds = 0,
   ): Promise<void> {
     this.cleanupDeck(deck);
     deck.stream = stream;
     deck.loading = true;
     deck.crossfadeRequested = false;
+    const safeStart = Number.isFinite(startSeconds) && startSeconds > 0.5 ? startSeconds : 0;
 
     if (!disableCors) {
       deck.retriedWithoutCors = false;
@@ -456,7 +684,15 @@ export class WaveAudioPlayer {
         backBufferLength: 30,
         maxBufferLength: 30,
         maxMaxBufferLength: 60,
-        startPosition: 0,
+        maxBufferHole: 0.8,
+        fragLoadingMaxRetry: 6,
+        fragLoadingRetryDelay: 700,
+        fragLoadingMaxRetryTimeout: 12000,
+        manifestLoadingMaxRetry: 4,
+        manifestLoadingRetryDelay: 700,
+        levelLoadingMaxRetry: 4,
+        levelLoadingRetryDelay: 700,
+        startPosition: safeStart > 0 ? safeStart : 0,
         xhrSetup: (xhr) => {
           xhr.withCredentials = false;
         },
@@ -464,19 +700,56 @@ export class WaveAudioPlayer {
       deck.hls = hls;
 
       hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (!data.fatal) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !deck.retriedWithoutCors) {
-          deck.retriedWithoutCors = true;
-          deck.audioReactive = false;
-          void this.attachStreamToDeck(deck, stream, autoplay, true, initialGain);
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          hls.recoverMediaError();
-        } else if (deck === this.activeDeck || this.fadingOutIdx !== null) {
-          deck.loading = false;
+        if (!data.fatal || deck.hls !== hls) return;
+        const code = data.response?.code ?? 0;
+        const isExpiredHttp = code === 401 || code === 403 || code === 404 || code === 410;
+        if (isExpiredHttp) {
           if (deck === this.activeDeck) {
+            deck.loading = false;
             this.emitState();
-            this.callbacks.onError('Ошибка HLS-потока. Переключаюсь дальше…');
+            this.reportStreamStuck('expired', deck.audio.currentTime || safeStart);
           }
+          return;
+        }
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          if (deck.hlsNetRetries < 2) {
+            deck.hlsNetRetries += 1;
+            try {
+              hls.startLoad(deck.audio.currentTime || -1);
+              return;
+            } catch {
+              // Fall through to CORS/fresh retry
+            }
+          }
+          if (!deck.retriedWithoutCors) {
+            deck.retriedWithoutCors = true;
+            deck.audioReactive = false;
+            void this.attachStreamToDeck(
+              deck,
+              stream,
+              !this.userPaused && autoplay,
+              true,
+              initialGain,
+              deck.audio.currentTime || safeStart,
+            );
+            return;
+          }
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          if (deck.hlsMediaRetries < 2) {
+            deck.hlsMediaRetries += 1;
+            try {
+              if (deck.hlsMediaRetries === 2) hls.swapAudioCodec();
+              hls.recoverMediaError();
+              return;
+            } catch {
+              // Fall through to fresh stream refresh
+            }
+          }
+        }
+        if (deck === this.activeDeck) {
+          deck.loading = false;
+          this.emitState();
+          this.reportStreamStuck('error', deck.audio.currentTime || safeStart);
         }
       });
 
@@ -484,6 +757,20 @@ export class WaveAudioPlayer {
       hls.loadSource(stream.streamUrl);
     } else {
       deck.audio.src = stream.streamUrl;
+      if (safeStart > 0) {
+        const seekOnce = () => {
+          try {
+            if (deck.stream === stream) deck.audio.currentTime = safeStart;
+          } catch {
+            // Ignore
+          }
+        };
+        if (deck.audio.readyState >= 1) {
+          seekOnce();
+        } else {
+          deck.audio.addEventListener('loadedmetadata', seekOnce, { once: true });
+        }
+      }
     }
 
     if (!disableCors && !deck.audio.hasAttribute('crossorigin')) {
@@ -497,9 +784,10 @@ export class WaveAudioPlayer {
 
     if (autoplay) {
       this.userPaused = false;
-      if (this.eqEngine) {
-        await this.eqEngine.resume();
-      }
+      this.pauseRecoveryCount = 0;
+      this.markProgress(safeStart);
+      this.startWatchdog();
+      await this.safeResumeAudioContext();
       try {
         await deck.audio.play();
       } catch (err) {
@@ -508,7 +796,7 @@ export class WaveAudioPlayer {
         if (!this.userPaused && errName !== 'NotAllowedError') {
           await new Promise((r) => setTimeout(r, 180));
           try {
-            if (!this.userPaused && deck === this.activeDeck) {
+            if (!this.userPaused && deck === this.activeDeck && deck.stream === stream) {
               await deck.audio.play();
               return;
             }
@@ -520,7 +808,7 @@ export class WaveAudioPlayer {
         if (deck === this.activeDeck) {
           this.emitState();
           if (!this.userPaused && errName !== 'NotAllowedError') {
-            this.callbacks.onError('Поток прервался в фоне. Переключаюсь дальше…');
+            this.reportStreamStuck('error', deck.audio.currentTime || safeStart);
           }
         }
       }
@@ -531,10 +819,11 @@ export class WaveAudioPlayer {
     stream: ResolvedTrackStream,
     autoplay = true,
     disableCors = false,
+    startSeconds = 0,
   ): Promise<void> {
     this.cleanupCurrentBuffer();
     this.updateMediaMetadata(stream);
-    await this.attachStreamToDeck(this.activeDeck, stream, autoplay, disableCors, 1);
+    await this.attachStreamToDeck(this.activeDeck, stream, autoplay, disableCors, 1, startSeconds);
     this.emitState();
   }
 
@@ -664,9 +953,7 @@ export class WaveAudioPlayer {
     // 3. Start incoming silently and verify audio frames are actually advancing before fading
     if (this.userPaused) return;
     this.applyDeckLevel(incoming, 0, true);
-    if (this.eqEngine) {
-      await this.eqEngine.resume();
-    }
+    await this.safeResumeAudioContext();
     try {
       incoming.audio.currentTime = 0;
     } catch {
@@ -709,6 +996,9 @@ export class WaveAudioPlayer {
 
     this.activeIdx = incomingIdx;
     this.fadingOutIdx = outEnded ? null : outgoingIdx;
+    this.pauseRecoveryCount = 0;
+    this.markProgress(0);
+    this.startWatchdog();
     onFadeStart?.();
     this.updateMediaMetadata(stream);
     this.emitState();
@@ -787,19 +1077,36 @@ export class WaveAudioPlayer {
 
   async play(): Promise<void> {
     this.userPaused = false;
-    if (this.eqEngine) {
-      await this.eqEngine.resume();
-    }
+    this.pauseRecoveryCount = 0;
+    this.markProgress(this.activeDeck.audio.currentTime || 0);
+    this.startWatchdog();
+    await this.safeResumeAudioContext();
     try {
       await this.activeDeck.audio.play();
-    } catch {
+    } catch (err) {
+      const errName = err instanceof Error ? err.name : '';
+      if (!this.userPaused && errName !== 'NotAllowedError') {
+        await new Promise((r) => setTimeout(r, 200));
+        try {
+          if (!this.userPaused && this.activeDeck.stream) {
+            await this.activeDeck.audio.play();
+            return;
+          }
+        } catch {
+          // Fall through to stream recovery
+        }
+      }
       this.activeDeck.loading = false;
       this.emitState();
+      if (!this.userPaused && errName !== 'NotAllowedError' && this.activeDeck.stream) {
+        this.reportStreamStuck('error', this.activeDeck.audio.currentTime || 0);
+      }
     }
   }
 
   pause(): void {
     this.userPaused = true;
+    this.stopWatchdog();
     this.cancelCrossfade();
     this.activeDeck.audio.pause();
     this.emitState();
@@ -850,6 +1157,10 @@ export class WaveAudioPlayer {
   }
 
   destroy(): void {
+    this.userPaused = true;
+    this.stopWatchdog();
+    document.removeEventListener('visibilitychange', this.onVisibilityOrFocus);
+    window.removeEventListener('focus', this.onVisibilityOrFocus);
     this.currentAbort?.abort();
     this.cleanupCurrentBuffer();
     if (this.eqEngine) {

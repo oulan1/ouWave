@@ -183,8 +183,18 @@ export class NativeEqBridge {
     });
     el.addEventListener('playing', () => {
       retryAttach();
-      // Only pause «Моя волна» when native SC audio actually plays audible media (never on silent probes/empty src)
-      if (!el.muted && el.volume > 0.01 && Boolean(el.currentSrc || el.src)) {
+      // Only pause «Моя волна» when native SC audio actually plays audible media (never on silent probes/empty src/short chimes)
+      const src = el.currentSrc || el.src || '';
+      const dur = el.duration;
+      const isShortProbe = Number.isFinite(dur) && dur > 0 && dur < 3;
+      if (
+        !el.muted &&
+        el.volume > 0.01 &&
+        el.readyState >= 2 &&
+        Boolean(src) &&
+        !src.startsWith('data:') &&
+        !isShortProbe
+      ) {
         this.onNativePlay();
       }
       emit(false, true);
