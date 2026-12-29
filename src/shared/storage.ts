@@ -147,12 +147,20 @@ export function sanitizeLiquidGlassIntensity(raw: unknown): number {
   return Math.max(0, Math.min(100, n));
 }
 
+export function sanitizeBoostMultiplier(raw: unknown): number {
+  const n = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : 1;
+  return Math.max(1, Math.min(5, n));
+}
+
 export async function getStorageValues(): Promise<ExtensionSettings> {
   const raw = await chrome.storage.local.get([
     STORAGE_KEYS.localizerEnabled,
     STORAGE_KEYS.ramOptimizationEnabled,
     STORAGE_KEYS.adBlockEnabled,
     STORAGE_KEYS.hideUnavailableTracks,
+    STORAGE_KEYS.normalizerEnabled,
+    STORAGE_KEYS.experimentalModeEnabled,
+    STORAGE_KEYS.boostMultiplier,
     STORAGE_KEYS.tasteOnlyMode,
     STORAGE_KEYS.snowEnabled,
     STORAGE_KEYS.oledEnabled,
@@ -221,6 +229,9 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
         ? raw[STORAGE_KEYS.adBlockEnabled]
         : true,
     hideUnavailableTracks: Boolean(raw[STORAGE_KEYS.hideUnavailableTracks]),
+    normalizerEnabled: Boolean(raw[STORAGE_KEYS.normalizerEnabled]),
+    experimentalModeEnabled: Boolean(raw[STORAGE_KEYS.experimentalModeEnabled]),
+    boostMultiplier: sanitizeBoostMultiplier(raw[STORAGE_KEYS.boostMultiplier]),
     tasteOnlyMode,
     snowEnabled: Boolean(raw[STORAGE_KEYS.snowEnabled]),
     oledEnabled: Boolean(raw[STORAGE_KEYS.oledEnabled]),
@@ -262,6 +273,20 @@ export async function setAdBlockEnabled(enabled: boolean): Promise<void> {
 
 export async function setHideUnavailableTracks(enabled: boolean): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEYS.hideUnavailableTracks]: enabled });
+}
+
+export async function setNormalizerEnabled(enabled: boolean): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.normalizerEnabled]: enabled });
+}
+
+export async function setExperimentalModeEnabled(enabled: boolean): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.experimentalModeEnabled]: enabled });
+}
+
+export async function setBoostMultiplier(multiplier: number): Promise<number> {
+  const clean = sanitizeBoostMultiplier(multiplier);
+  await chrome.storage.local.set({ [STORAGE_KEYS.boostMultiplier]: clean });
+  return clean;
 }
 
 export async function setTasteOnlyMode(enabled: boolean): Promise<void> {

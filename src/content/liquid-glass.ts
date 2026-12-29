@@ -478,6 +478,14 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
       transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, filter 0.35s ease, color 0.35s ease, background 0.35s ease, border-color 0.35s ease !important;
     }
 
+    html body #ouwave-boost-bar .ow-boost-btn:not(.active) {
+      background: ${btnGlassBg} !important;
+      border: ${borderCss} !important;
+      box-shadow: ${btnShadow} !important;
+      backdrop-filter: ${backdropBtn} !important;
+      -webkit-backdrop-filter: ${backdropBtn} !important;
+    }
+
     html body button.ouwave-lyrics-circle.floating {
       height: 38px !important;
       min-height: 38px !important;

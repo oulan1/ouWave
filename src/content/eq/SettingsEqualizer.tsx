@@ -40,6 +40,8 @@ export interface SettingsEqualizerProps {
   tasteOnlyMode: boolean;
   adBlockEnabled: boolean;
   hideUnavailableTracks: boolean;
+  normalizerEnabled: boolean;
+  experimentalModeEnabled: boolean;
   ramOptimizationEnabled: boolean;
   memStats: MemoryStats | null;
   trimStatus: string | null;
@@ -57,6 +59,8 @@ export interface SettingsEqualizerProps {
   onToggleTasteOnly: (enabled: boolean) => void;
   onToggleAdBlock: (enabled: boolean) => void;
   onToggleHideUnavailable: (enabled: boolean) => void;
+  onToggleNormalizer: (enabled: boolean) => void;
+  onToggleExperimental: (enabled: boolean) => void;
   onToggleRamOpt: (enabled: boolean) => void;
   onRefreshMemory: () => void;
   onTrimNow: () => void;
@@ -85,6 +89,8 @@ export function SettingsEqualizer({
   tasteOnlyMode,
   adBlockEnabled,
   hideUnavailableTracks,
+  normalizerEnabled,
+  experimentalModeEnabled,
   ramOptimizationEnabled,
   memStats,
   trimStatus,
@@ -102,6 +108,8 @@ export function SettingsEqualizer({
   onToggleTasteOnly,
   onToggleAdBlock,
   onToggleHideUnavailable,
+  onToggleNormalizer,
+  onToggleExperimental,
   onToggleRamOpt,
   onRefreshMemory,
   onTrimNow,
@@ -349,6 +357,24 @@ export function SettingsEqualizer({
           </div>
         </div>
       </div>
+
+      <div class="eq-extra-item" style="margin-top:12px;">
+        <div class="eq-extra-text">
+          <span class="eq-extra-title">Нормализатор громкости</span>
+          <span class="eq-extra-desc">
+            Автоматически выравнивает тихие и громкие треки до одного уровня (~ -14 dBFS)
+          </span>
+        </div>
+        <label class="eq-switch">
+          <span>{normalizerEnabled ? 'Вкл' : 'Выкл'}</span>
+          <input
+            type="checkbox"
+            checked={normalizerEnabled}
+            onChange={(e) => onToggleNormalizer((e.target as HTMLInputElement).checked)}
+          />
+          <span class="eq-switch-track" />
+        </label>
+      </div>
         </>
       )}
 
@@ -439,6 +465,7 @@ export function SettingsEqualizer({
           tasteOnlyMode={tasteOnlyMode}
           adBlockEnabled={adBlockEnabled}
           hideUnavailableTracks={hideUnavailableTracks}
+          experimentalModeEnabled={experimentalModeEnabled}
           ramOptimizationEnabled={ramOptimizationEnabled}
           memStats={memStats}
           trimStatus={trimStatus}
@@ -446,6 +473,7 @@ export function SettingsEqualizer({
           onToggleTasteOnly={onToggleTasteOnly}
           onToggleAdBlock={onToggleAdBlock}
           onToggleHideUnavailable={onToggleHideUnavailable}
+          onToggleExperimental={onToggleExperimental}
           onToggleRamOpt={onToggleRamOpt}
           onRefreshMemory={onRefreshMemory}
           onTrimNow={onTrimNow}

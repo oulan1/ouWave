@@ -66,6 +66,8 @@ export class WaveAudioPlayer {
 
   private eqEngine: EqualizerAudioEngine | null = null;
   private eqSettings: EqualizerSettings = DEFAULT_EQ_SETTINGS;
+  private normalizerEnabled = false;
+  private boostMultiplier = 1;
   private callbacks: WaveAudioCallbacks;
   private activeObjectUrls = new Set<string>();
   private currentAbort: AbortController | null = null;
@@ -291,6 +293,8 @@ export class WaveAudioPlayer {
       }
       deck.gainNode = this.eqEngine.attachMediaElementWithGain(deck.audio, initialGain);
       this.eqEngine.applySettings(this.eqSettings);
+      this.eqEngine.setNormalizerEnabled(this.normalizerEnabled);
+      this.eqEngine.setBoostMultiplier(this.boostMultiplier);
       deck.audioReactive = true;
     } catch {
       deck.audioReactive = false;
@@ -313,6 +317,15 @@ export class WaveAudioPlayer {
     this.eqSettings = settings;
     if (this.eqEngine) {
       this.eqEngine.applySettings(settings);
+    }
+  }
+
+  updateAudioExtras(normalizerEnabled: boolean, boostMultiplier: number): void {
+    this.normalizerEnabled = normalizerEnabled;
+    this.boostMultiplier = Math.max(1, Math.min(5, Math.round(boostMultiplier || 1)));
+    if (this.eqEngine) {
+      this.eqEngine.setNormalizerEnabled(this.normalizerEnabled);
+      this.eqEngine.setBoostMultiplier(this.boostMultiplier);
     }
   }
 

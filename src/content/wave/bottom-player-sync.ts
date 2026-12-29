@@ -93,6 +93,7 @@ export class BottomPlayerSync {
   private draggingTimeline = false;
   private draggingVolume = false;
   private styleInjected = false;
+  private volHoverBound = new WeakSet<HTMLElement>();
 
   constructor(handlers: BottomPlayerHandlers) {
     this.handlers = handlers;
@@ -309,6 +310,20 @@ export class BottomPlayerSync {
       window.addEventListener('pointermove', this.onPointerMove, true);
       window.addEventListener('pointerup', this.onPointerUp, true);
     }
+    const volEl = root.querySelector<HTMLElement>('.volume');
+    if (volEl && !this.volHoverBound.has(volEl)) {
+      this.volHoverBound.add(volEl);
+      const resync = () => {
+        if (!this.active || !this.state || !this.attachedRoot) return;
+        window.requestAnimationFrame(() => {
+          if (this.active && this.state && this.attachedRoot) {
+            this.syncVolumeVisual(this.attachedRoot, this.state.volume, this.state.muted);
+          }
+        });
+      };
+      volEl.addEventListener('pointerenter', resync);
+      volEl.addEventListener('mouseenter', resync);
+    }
     return root;
   }
 
@@ -427,22 +442,55 @@ export class BottomPlayerSync {
       wrapper.setAttribute('aria-valuenow', String(Math.round(ratio * 100) / 100));
     }
 
-    // Exact verified SoundCloud CSS geometry:
-    // .volume.expanded .volume__sliderWrapper => height: 152px
-    // .volume__sliderBackground => bottom: 13px; height: 120px (top edge at 19px from wrapper top)
-    // .volume__sliderProgress   => bottom: 13px; height: 0..120px
-    // .volume__sliderHandle     => 16x16px, top: 11px (100% max) .. 131px (0% min)
+    // Measure live SoundCloud slider geometry (never hardcode heights that drift across themes/zoom)
     const prog = root.querySelector<HTMLElement>('.volume__sliderProgress');
     const handle = root.querySelector<HTMLElement>('.volume__sliderHandle');
-    const TRACK_H = 120;
-    const TOP_OFFSET = 19; // 152 - 13 - 120
-    const HANDLE_HALF = 8; // 16 / 2
+    const bg = root.querySelector<HTMLElement>('.volume__sliderBackground');
 
-    const fillPx = Math.round(TRACK_H * ratio);
-    const handleTop = Math.round(TOP_OFFSET - HANDLE_HALF + TRACK_H * (1 - ratio));
+    let trackTop = 19;
+    let trackHeight = 120;
+    let bottomPx = 13;
+    let handleH = 14;
 
-    if (prog) prog.style.height = `${fillPx}px`;
-    if (handle) handle.style.top = `${handleTop}px`;
+    if (wrapper && bg) {
+      const wRect = wrapper.getBoundingClientRect();
+      const bRect = bg.getBoundingClientRect();
+      if (wRect.height > 20 && bRect.height > 10) {
+        trackTop = bRect.top - wRect.top;
+        trackHeight = bRect.height;
+        bottomPx = Math.max(0, wRect.bottom - bRect.bottom);
+      } else if (bg.offsetHeight > 10 && wrapper.clientHeight > 20) {
+        trackTop = bg.offsetTop;
+        trackHeight = bg.offsetHeight;
+        bottomPx = Math.max(0, wrapper.clientHeight - (trackTop + trackHeight));
+      }
+    }
+    if (handle) {
+      const hRect = handle.getBoundingClientRect();
+      if (hRect.height > 4) handleH = hRect.height;
+      else if (handle.offsetHeight > 4) handleH = handle.offsetHeight;
+    }
+
+    const fillPx = Math.round(trackHeight * ratio);
+    const rawHandleTop = Math.round(trackTop + trackHeight * (1 - ratio) - handleH / 2);
+    const minTop = Math.round(trackTop - 2);
+    const maxTop = Math.round(trackTop + trackHeight - handleH + 2);
+    const handleTop = Math.max(minTop, Math.min(maxTop, rawHandleTop));
+
+    if (prog) {
+      prog.style.setProperty('display', 'block', 'important');
+      prog.style.setProperty('opacity', '1', 'important');
+      prog.style.setProperty('top', 'auto', 'important');
+      prog.style.setProperty('bottom', `${bottomPx}px`, 'important');
+      prog.style.setProperty('height', `${fillPx}px`, 'important');
+      prog.style.setProperty('background-color', 'var(--ow-accent, #ff5500)', 'important');
+    }
+    if (handle) {
+      handle.style.setProperty('top', `${handleTop}px`, 'important');
+      handle.style.setProperty('bottom', 'auto', 'important');
+      handle.style.setProperty('background-color', 'var(--ow-accent, #ff5500)', 'important');
+      handle.style.setProperty('border-color', 'var(--ow-accent, #ff5500)', 'important');
+    }
   }
 
   sync(state: BottomPlayerState, active: boolean): void {
@@ -590,8 +638,20 @@ export class BottomPlayerSync {
       // Clear any inline volume overrides so SC's native slider regains control immediately
       const prog = this.attachedRoot.querySelector<HTMLElement>('.volume__sliderProgress');
       const handle = this.attachedRoot.querySelector<HTMLElement>('.volume__sliderHandle');
-      if (prog) prog.style.removeProperty('height');
-      if (handle) handle.style.removeProperty('top');
+      if (prog) {
+        prog.style.removeProperty('height');
+        prog.style.removeProperty('bottom');
+        prog.style.removeProperty('top');
+        prog.style.removeProperty('display');
+        prog.style.removeProperty('opacity');
+        prog.style.removeProperty('background-color');
+      }
+      if (handle) {
+        handle.style.removeProperty('top');
+        handle.style.removeProperty('bottom');
+        handle.style.removeProperty('background-color');
+        handle.style.removeProperty('border-color');
+      }
     }
   }
 

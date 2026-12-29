@@ -77,17 +77,21 @@ import {
   DEFAULT_LIQUID_GLASS_CONFIG,
   getStorageValues,
   sanitizeAccentColor,
+  sanitizeBoostMultiplier,
   sanitizeCustomBgConfig,
   sanitizeLiquidGlassConfig,
   setAccentColor,
   setAdBlockEnabled,
   setAutoAtmosphereEnabled,
+  setBoostMultiplier,
   setCrossfadeSeconds,
   setCustomBgConfig,
   setEqualizerSettings,
+  setExperimentalModeEnabled,
   setHideUnavailableTracks,
   setLiquidGlassConfig,
   setLocalizerEnabled,
+  setNormalizerEnabled,
   setOledEnabled,
   setRamOptimizationEnabled,
   setSnowEnabled,
@@ -137,6 +141,7 @@ import {
   readTrackPageMeta,
 } from './wave/track-page-sync';
 import { WaveBanner } from './wave/WaveBanner';
+import { VolumeBoostBar } from './wave/volume-boost-ui';
 import waveCss from './wave/wave.css';
 
 const WAVE_HOST_ID = 'ouwave-wave-host';
@@ -179,6 +184,9 @@ class OuWaveContentApp {
   private localizerEnabled = true;
   private adBlockEnabled = true;
   private hideUnavailableTracks = false;
+  private normalizerEnabled = false;
+  private experimentalModeEnabled = false;
+  private boostMultiplier = 1;
   private ramOptimizationEnabled = true;
   private memStats: MemoryStats | null = null;
   private trimStatus: string | null = null;
@@ -218,6 +226,7 @@ class OuWaveContentApp {
   private adBlocker = new SoundCloudAdBlocker();
   private unavailableHider = new UnavailableTracksHider();
   private supporterBadges = new SupporterBadges();
+  private boostBar: VolumeBoostBar;
   private historyTab: WaveHistoryTab;
   private pipPlayer: PipMiniPlayer;
   private player: WaveAudioPlayer | null = null;
@@ -410,6 +419,13 @@ class OuWaveContentApp {
         if (this.waveOwnsBottomBar) void this.handleDislike();
       },
     });
+    this.boostBar = new VolumeBoostBar((next) => {
+      const clean = sanitizeBoostMultiplier(next);
+      this.boostMultiplier = clean;
+      this.applyAudioExtras();
+      this.boostBar.setState(this.experimentalModeEnabled, this.boostMultiplier);
+      void setBoostMultiplier(clean);
+    });
   }
 
   private triggerBottomSyncFeedback(label: string): void {
@@ -443,6 +459,9 @@ class OuWaveContentApp {
     this.localizerEnabled = stored.localizerEnabled;
     this.adBlockEnabled = stored.adBlockEnabled;
     this.hideUnavailableTracks = stored.hideUnavailableTracks;
+    this.normalizerEnabled = stored.normalizerEnabled;
+    this.experimentalModeEnabled = stored.experimentalModeEnabled;
+    this.boostMultiplier = stored.experimentalModeEnabled ? stored.boostMultiplier : 1;
     this.ramOptimizationEnabled = stored.ramOptimizationEnabled;
     this.tasteOnlyMode = stored.tasteOnlyMode;
     this.snowEnabled = stored.snowEnabled;
@@ -469,6 +488,8 @@ class OuWaveContentApp {
     });
     this.postToMain({ type: 'SET_RAM_OPT', enabled: stored.ramOptimizationEnabled });
     this.postToMain({ type: 'SET_EQ_SETTINGS', settings: this.eqSettings });
+    this.applyAudioExtras();
+    this.boostBar.setState(this.experimentalModeEnabled, this.boostMultiplier);
 
     // Load DB state & run idempotent weight migrations
     await runV101WeightCleanup();
@@ -521,6 +542,25 @@ class OuWaveContentApp {
         this.hideUnavailableTracks = enabled;
         this.unavailableHider.setEnabled(enabled);
         this.renderEq();
+      }
+      if (changes[STORAGE_KEYS.normalizerEnabled]) {
+        this.normalizerEnabled = Boolean(changes[STORAGE_KEYS.normalizerEnabled].newValue);
+        this.applyAudioExtras();
+        this.renderEq();
+      }
+      if (changes[STORAGE_KEYS.experimentalModeEnabled]) {
+        this.experimentalModeEnabled = Boolean(changes[STORAGE_KEYS.experimentalModeEnabled].newValue);
+        if (!this.experimentalModeEnabled) this.boostMultiplier = 1;
+        this.applyAudioExtras();
+        this.boostBar.setState(this.experimentalModeEnabled, this.boostMultiplier);
+        this.renderEq();
+      }
+      if (changes[STORAGE_KEYS.boostMultiplier]) {
+        this.boostMultiplier = this.experimentalModeEnabled
+          ? sanitizeBoostMultiplier(changes[STORAGE_KEYS.boostMultiplier].newValue)
+          : 1;
+        this.applyAudioExtras();
+        this.boostBar.setState(this.experimentalModeEnabled, this.boostMultiplier);
       }
       if (changes[STORAGE_KEYS.tasteOnlyMode]) {
         this.tasteOnlyMode = Boolean(changes[STORAGE_KEYS.tasteOnlyMode].newValue);
@@ -698,7 +738,18 @@ class OuWaveContentApp {
       readSoundCloudVolume(),
     );
     this.player.setCrossfadeSeconds(this.crossfadeSeconds);
+    this.player.updateAudioExtras(this.normalizerEnabled, this.experimentalModeEnabled ? this.boostMultiplier : 1);
     return this.player;
+  }
+
+  private applyAudioExtras(): void {
+    const activeBoost = this.experimentalModeEnabled ? this.boostMultiplier : 1;
+    this.player?.updateAudioExtras(this.normalizerEnabled, activeBoost);
+    this.postToMain({
+      type: 'SET_AUDIO_EXTRAS',
+      normalizerEnabled: this.normalizerEnabled,
+      boostMultiplier: activeBoost,
+    });
   }
 
   private handleMainMessage(event: MessageEvent): void {
@@ -2255,6 +2306,9 @@ class OuWaveContentApp {
       this.pipPlayer.update(this.buildPipState());
     }
     this.syncAutoAtmosphere(owns ? undefined : readBottomPlayerMeta()?.artworkUrl);
+    if (this.experimentalModeEnabled) {
+      this.boostBar.sync();
+    }
   }
 
   private applyStoredWallpaper(media: StoredWallpaperMedia | null): void {
@@ -2396,6 +2450,8 @@ class OuWaveContentApp {
         tasteOnlyMode={this.tasteOnlyMode}
         adBlockEnabled={this.adBlockEnabled}
         hideUnavailableTracks={this.hideUnavailableTracks}
+        normalizerEnabled={this.normalizerEnabled}
+        experimentalModeEnabled={this.experimentalModeEnabled}
         ramOptimizationEnabled={this.ramOptimizationEnabled}
         memStats={this.memStats}
         trimStatus={this.trimStatus}
@@ -2503,6 +2559,23 @@ class OuWaveContentApp {
           this.unavailableHider.setEnabled(enabled);
           this.renderEq();
           void setHideUnavailableTracks(enabled);
+        }}
+        onToggleNormalizer={(enabled) => {
+          this.normalizerEnabled = enabled;
+          this.applyAudioExtras();
+          this.renderEq();
+          void setNormalizerEnabled(enabled);
+        }}
+        onToggleExperimental={(enabled) => {
+          this.experimentalModeEnabled = enabled;
+          if (!enabled) {
+            this.boostMultiplier = 1;
+            void setBoostMultiplier(1);
+          }
+          this.applyAudioExtras();
+          this.boostBar.setState(this.experimentalModeEnabled, this.boostMultiplier);
+          this.renderEq();
+          void setExperimentalModeEnabled(enabled);
         }}
         onToggleRamOpt={(enabled) => {
           this.ramOptimizationEnabled = enabled;

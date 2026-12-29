@@ -21,6 +21,8 @@ if (!window.__ouwaveMainInstalled) {
   window.__ouwaveMainInstalled = true;
   const isTopFrame = window === window.top;
   let lastEqSettings: EqualizerSettings | null = null;
+  let lastNormalizerEnabled = false;
+  let lastBoostMultiplier = 1;
   let lastRamOpt = true;
 
   const postToContent = (payload: Record<string, unknown>, mirrorToTop = false): void => {
@@ -120,6 +122,11 @@ if (!window.__ouwaveMainInstalled) {
       if (lastEqSettings) {
         forwardToIframes({ type: 'SET_EQ_SETTINGS', settings: lastEqSettings });
       }
+      forwardToIframes({
+        type: 'SET_AUDIO_EXTRAS',
+        normalizerEnabled: lastNormalizerEnabled,
+        boostMultiplier: lastBoostMultiplier,
+      });
       forwardToIframes({ type: 'SET_RAM_OPT', enabled: lastRamOpt });
       return;
     }
@@ -144,6 +151,17 @@ if (!window.__ouwaveMainInstalled) {
           eqBridge.updateSettings(lastEqSettings);
           forwardToIframes({ type: 'SET_EQ_SETTINGS', settings: lastEqSettings });
         }
+        break;
+      case 'SET_AUDIO_EXTRAS':
+        lastNormalizerEnabled = Boolean(data.normalizerEnabled);
+        lastBoostMultiplier =
+          typeof data.boostMultiplier === 'number' ? data.boostMultiplier : 1;
+        eqBridge.updateAudioExtras(lastNormalizerEnabled, lastBoostMultiplier);
+        forwardToIframes({
+          type: 'SET_AUDIO_EXTRAS',
+          normalizerEnabled: lastNormalizerEnabled,
+          boostMultiplier: lastBoostMultiplier,
+        });
         break;
       case 'PAUSE_NATIVE':
         eqBridge.pauseNativePlayers();

@@ -5,6 +5,7 @@ export interface SystemSettingsProps {
   tasteOnlyMode: boolean;
   adBlockEnabled: boolean;
   hideUnavailableTracks: boolean;
+  experimentalModeEnabled: boolean;
   ramOptimizationEnabled: boolean;
   memStats: MemoryStats | null;
   trimStatus: string | null;
@@ -12,6 +13,7 @@ export interface SystemSettingsProps {
   onToggleTasteOnly: (enabled: boolean) => void;
   onToggleAdBlock: (enabled: boolean) => void;
   onToggleHideUnavailable: (enabled: boolean) => void;
+  onToggleExperimental: (enabled: boolean) => void;
   onToggleRamOpt: (enabled: boolean) => void;
   onRefreshMemory: () => void;
   onTrimNow: () => void;
@@ -26,6 +28,7 @@ export function SystemSettings({
   tasteOnlyMode,
   adBlockEnabled,
   hideUnavailableTracks,
+  experimentalModeEnabled,
   ramOptimizationEnabled,
   memStats,
   trimStatus,
@@ -33,6 +36,7 @@ export function SystemSettings({
   onToggleTasteOnly,
   onToggleAdBlock,
   onToggleHideUnavailable,
+  onToggleExperimental,
   onToggleRamOpt,
   onRefreshMemory,
   onTrimNow,
@@ -99,6 +103,23 @@ export function SystemSettings({
               type="checkbox"
               checked={hideUnavailableTracks}
               onChange={(e) => onToggleHideUnavailable((e.target as HTMLInputElement).checked)}
+            />
+            <span class="eq-switch-track" />
+          </label>
+        </div>
+
+        <div class="eq-extra-item">
+          <div class="eq-extra-text">
+            <span class="eq-extra-title">Экспериментальный режим</span>
+            <span class="eq-extra-desc">
+              Добавляет кнопки усиления громкости x2, x3, x4 и x5 справа от микшера
+            </span>
+          </div>
+          <label class="eq-switch">
+            <input
+              type="checkbox"
+              checked={experimentalModeEnabled}
+              onChange={(e) => onToggleExperimental((e.target as HTMLInputElement).checked)}
             />
             <span class="eq-switch-track" />
           </label>

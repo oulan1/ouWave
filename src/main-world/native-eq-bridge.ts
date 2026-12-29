@@ -16,6 +16,8 @@ export class NativeEqBridge {
   private internalNodes = new WeakSet<AudioNode>();
   private isConstructingEq = false;
   private settings: EqualizerSettings = DEFAULT_EQ_SETTINGS;
+  private normalizerEnabled = false;
+  private boostMultiplier = 1;
   private status: NativeEqStatus = 'idle';
   private knownElements = new Set<HTMLAudioElement>();
   private hookedElements = new WeakSet<HTMLAudioElement>();
@@ -59,8 +61,18 @@ export class NativeEqBridge {
   private registerInternalNodes(eng: EqualizerAudioEngine): void {
     for (const f of eng.filters) this.internalNodes.add(f);
     this.internalNodes.add(eng.preampGain);
+    this.internalNodes.add(eng.normAnalyser);
+    this.internalNodes.add(eng.normalizerComp);
+    this.internalNodes.add(eng.normalizerGain);
     this.internalNodes.add(eng.limiter);
+    this.internalNodes.add(eng.boostGain);
+    this.internalNodes.add(eng.softClipper);
     this.internalNodes.add(eng.analyser);
+  }
+
+  private applyExtrasToEngine(eng: EqualizerAudioEngine): void {
+    eng.setNormalizerEnabled(this.normalizerEnabled);
+    eng.setBoostMultiplier(this.boostMultiplier);
   }
 
   private getOrCreateContextEngine(ctx: AudioContext): EqualizerAudioEngine | null {
@@ -70,6 +82,7 @@ export class NativeEqBridge {
       this.isConstructingEq = true;
       const eng = new EqualizerAudioEngine(this.settings, ctx);
       this.registerInternalNodes(eng);
+      this.applyExtrasToEngine(eng);
       this.ctxEngines.set(ctx, eng);
       this.allCtxEngines.add(eng);
       return eng;
@@ -189,7 +202,29 @@ export class NativeEqBridge {
       }
       eng.applySettings(settings);
     }
-    if (settings.enabled) {
+    if (settings.enabled || this.normalizerEnabled || this.boostMultiplier > 1) {
+      for (const el of this.knownElements) {
+        if (!el.paused || el.readyState > 0) {
+          void this.tryAttachIfSafe(el);
+        }
+      }
+    }
+  }
+
+  updateAudioExtras(normalizerEnabled: boolean, boostMultiplier: number): void {
+    this.normalizerEnabled = normalizerEnabled;
+    this.boostMultiplier = Math.max(1, Math.min(5, Math.round(boostMultiplier || 1)));
+    if (this.engine) {
+      this.applyExtrasToEngine(this.engine);
+    }
+    for (const eng of this.allCtxEngines) {
+      if (eng.context.state === 'closed') {
+        this.allCtxEngines.delete(eng);
+        continue;
+      }
+      this.applyExtrasToEngine(eng);
+    }
+    if (this.normalizerEnabled || this.boostMultiplier > 1) {
       for (const el of this.knownElements) {
         if (!el.paused || el.readyState > 0) {
           void this.tryAttachIfSafe(el);
@@ -277,13 +312,14 @@ export class NativeEqBridge {
   }
 
   private async tryAttachIfSafe(el: HTMLAudioElement): Promise<void> {
-    if (!this.settings.enabled && !this.engine) {
+    if (!this.settings.enabled && !this.normalizerEnabled && this.boostMultiplier <= 1 && !this.engine) {
       return;
     }
     if (this.hookedElements.has(el)) {
       if (this.engine) {
         await this.engine.resume();
         this.engine.applySettings(this.settings);
+        this.applyExtrasToEngine(this.engine);
       }
       this.setStatus('connected');
       return;
@@ -317,6 +353,7 @@ export class NativeEqBridge {
       this.hookedElements.add(el);
       await this.engine.resume();
       this.engine.applySettings(this.settings);
+      this.applyExtrasToEngine(this.engine);
       this.setStatus('connected');
     } catch {
       this.skippedElements.add(el);
