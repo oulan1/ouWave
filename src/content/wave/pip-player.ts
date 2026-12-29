@@ -1,9 +1,12 @@
+import { findExternalArtwork } from '../../shared/artwork-fallback';
 import type { LyricLine } from '../../shared/lyrics';
 
 export interface PipState {
+  trackKey?: string;
   title: string;
   artist: string;
   artworkUrl: string;
+  fallbackArtworkUrl?: string;
   accentColor?: string;
   playing: boolean;
   liked: boolean;
@@ -54,6 +57,12 @@ export class PipMiniPlayer {
   private lastLineKey = '';
   private lastWordIdx = -2;
   private lastNextText = '';
+  private lastArtTrackKey = '';
+  private artAttemptedKey = '';
+  private artRetried = false;
+  private artExtTried = false;
+  private resolvedArtUrl = '';
+  private resolvedArtKey = '';
 
   constructor(handlers: PipHandlers) {
     this.handlers = handlers;
@@ -82,6 +91,12 @@ export class PipMiniPlayer {
       this.lastLineKey = '';
       this.lastWordIdx = -2;
       this.lastNextText = '';
+      this.lastArtTrackKey = '';
+      this.artAttemptedKey = '';
+      this.artRetried = false;
+      this.artExtTried = false;
+      this.resolvedArtUrl = '';
+      this.resolvedArtKey = '';
       this.setupWindow(win);
       this.update(initialState);
       win.addEventListener('pagehide', () => {
@@ -342,6 +357,64 @@ export class PipMiniPlayer {
       </div>
     `;
 
+    const artEl = doc.getElementById('pip-art') as HTMLImageElement | null;
+    const bgEl = doc.getElementById('pip-bg') as HTMLElement | null;
+    if (artEl) {
+      artEl.onload = () => {
+        artEl.style.visibility = 'visible';
+        const loaded = artEl.currentSrc || artEl.src;
+        if (bgEl && loaded) {
+          bgEl.style.backgroundImage = `url("${loaded.replace(/"/g, '%22')}")`;
+        }
+        if (loaded && this.state) {
+          this.resolvedArtKey = this.state.trackKey ?? `${this.state.artist}|${this.state.title}`;
+          this.resolvedArtUrl = loaded;
+        }
+      };
+      artEl.onerror = () => {
+        const curState = this.state;
+        if (!curState) return;
+        const key = curState.trackKey ?? `${curState.artist}|${curState.title}`;
+        if (!this.artRetried && curState.artworkUrl) {
+          this.artRetried = true;
+          const retryUrl = curState.artworkUrl;
+          win.setTimeout(() => {
+            if (!this.isOpen() || !this.state) return;
+            const nowKey = this.state.trackKey ?? `${this.state.artist}|${this.state.title}`;
+            if (nowKey === key) artEl.src = retryUrl;
+          }, 450);
+          return;
+        }
+        if (!this.artExtTried) {
+          this.artExtTried = true;
+          void findExternalArtwork(curState.title, curState.artist).then((found) => {
+            if (!this.isOpen() || !this.state) return;
+            const nowKey = this.state.trackKey ?? `${this.state.artist}|${this.state.title}`;
+            if (nowKey !== key) return;
+            if (found) {
+              this.resolvedArtKey = key;
+              this.resolvedArtUrl = found;
+              artEl.src = found;
+            } else if (curState.fallbackArtworkUrl) {
+              this.resolvedArtKey = key;
+              this.resolvedArtUrl = curState.fallbackArtworkUrl;
+              artEl.src = curState.fallbackArtworkUrl;
+            } else {
+              artEl.style.visibility = 'hidden';
+            }
+          });
+          return;
+        }
+        if (curState.fallbackArtworkUrl && artEl.src !== curState.fallbackArtworkUrl) {
+          this.resolvedArtKey = key;
+          this.resolvedArtUrl = curState.fallbackArtworkUrl;
+          artEl.src = curState.fallbackArtworkUrl;
+        } else {
+          artEl.style.visibility = 'hidden';
+        }
+      };
+    }
+
     doc.getElementById('pip-play')?.addEventListener('click', () => this.handlers.onTogglePlay());
     doc.getElementById('pip-prev')?.addEventListener('click', () => this.handlers.onPrev());
     doc.getElementById('pip-next-btn')?.addEventListener('click', () => this.handlers.onNext());
@@ -369,12 +442,51 @@ export class PipMiniPlayer {
 
     const bg = doc.getElementById('pip-bg') as HTMLElement | null;
     const art = doc.getElementById('pip-art') as HTMLImageElement | null;
-    if (state.artworkUrl) {
-      if (bg) {
-        const bgUrl = `url("${state.artworkUrl}")`;
-        if (bg.style.backgroundImage !== bgUrl) bg.style.backgroundImage = bgUrl;
+    const artKey = state.trackKey ?? `${state.artist}|${state.title}`;
+    if (artKey !== this.lastArtTrackKey) {
+      this.lastArtTrackKey = artKey;
+      this.artAttemptedKey = '';
+      this.artRetried = false;
+      this.artExtTried = false;
+      this.resolvedArtKey = '';
+      this.resolvedArtUrl = '';
+      if (art) {
+        art.style.visibility = 'hidden';
+        art.removeAttribute('src');
       }
-      if (art && art.src !== state.artworkUrl) art.src = state.artworkUrl;
+      if (bg) bg.style.backgroundImage = '';
+    }
+
+    // Prefer already-loaded resolved URL so 70ms tick never overwrites a working fallback cover!
+    const desiredArt =
+      this.resolvedArtKey === artKey && this.resolvedArtUrl
+        ? this.resolvedArtUrl
+        : state.artworkUrl || '';
+
+    if (art) {
+      if (desiredArt) {
+        if (this.artAttemptedKey !== `${artKey}|${desiredArt}`) {
+          this.artAttemptedKey = `${artKey}|${desiredArt}`;
+          art.src = desiredArt;
+          if (bg) bg.style.backgroundImage = `url("${desiredArt.replace(/"/g, '%22')}")`;
+        }
+      } else if (!this.artExtTried) {
+        // Track has no artworkUrl at all -> search Apple Music / Deezer directly from PiP!
+        this.artExtTried = true;
+        void findExternalArtwork(state.title, state.artist).then((found) => {
+          if (!this.isOpen() || !this.state) return;
+          const nowKey = this.state.trackKey ?? `${this.state.artist}|${this.state.title}`;
+          if (nowKey !== artKey) return;
+          const pick = found || state.fallbackArtworkUrl || '';
+          if (pick) {
+            this.resolvedArtKey = artKey;
+            this.resolvedArtUrl = pick;
+            this.artAttemptedKey = `${artKey}|${pick}`;
+            art.src = pick;
+            if (bg) bg.style.backgroundImage = `url("${pick.replace(/"/g, '%22')}")`;
+          }
+        });
+      }
     }
 
     const title = doc.getElementById('pip-title');

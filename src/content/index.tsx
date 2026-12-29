@@ -284,6 +284,8 @@ class OuWaveContentApp {
   private currentStream: ResolvedTrackStream | null = null;
   private currentLiked = false;
   private currentPalette: WavePalette = DEFAULT_SC_PALETTE;
+  private currentWaveCoverTrackId = 0;
+  private currentWaveCoverUrl = '';
   private playing = false;
   private loading = false;
   private currentTime = 0;
@@ -2237,13 +2239,23 @@ class OuWaveContentApp {
       const line = lineIdx >= 0 && this.waveLyrics ? this.waveLyrics.lines[lineIdx] ?? null : null;
       const nextLine =
         lineIdx >= 0 && this.waveLyrics ? this.waveLyrics.lines[lineIdx + 1]?.text ?? '' : '';
+      const cachedArt = getMemoryCachedArtwork(this.currentTrack.id);
+      const cachedIsAvatar =
+        Boolean(this.currentTrack.user?.avatar_url) &&
+        cachedArt?.resolvedUrl === this.currentTrack.user?.avatar_url &&
+        Boolean(this.currentTrack.artwork_url);
+      // Reuse the exact loaded cover URL from WaveBanner (already warm in browser cache!) or cached dataUrl
+      const waveArtUrl =
+        (this.currentWaveCoverTrackId === this.currentTrack.id && this.currentWaveCoverUrl) ||
+        (!cachedIsAvatar ? cachedArt?.dataUrl || cachedArt?.resolvedUrl : '') ||
+        this.currentTrack.artwork_url ||
+        '';
       return {
+        trackKey: `wave:${this.currentTrack.id}`,
         title: this.currentTrack.title,
         artist: this.currentTrack.user?.username ?? '',
-        artworkUrl: upgradeArtworkUrl(
-          this.currentTrack.artwork_url || this.currentTrack.user?.avatar_url,
-          't200x200',
-        ),
+        artworkUrl: waveArtUrl,
+        fallbackArtworkUrl: this.currentTrack.user?.avatar_url || '',
         accentColor,
         playing: this.playing,
         liked: this.currentLiked,
@@ -2267,6 +2279,7 @@ class OuWaveContentApp {
     const line = lineIdx >= 0 && lyrics ? lyrics.lines[lineIdx] ?? null : null;
     const nextLine = lineIdx >= 0 && lyrics ? lyrics.lines[lineIdx + 1]?.text ?? '' : '';
     return {
+      trackKey: `native:${bottom?.artist ?? ''}|${bottom?.title ?? ''}`,
       title: bottom?.title ?? 'SoundCloud',
       artist: bottom?.artist ?? '',
       artworkUrl: bottom?.artworkUrl ?? '',
@@ -2583,6 +2596,11 @@ class OuWaveContentApp {
         onChangeFilters={(f) => void this.handleChangeFilters(f)}
         onCoverLoaded={(trackId, coverUrl) => {
           if (this.currentTrack?.id !== trackId) return;
+          this.currentWaveCoverTrackId = trackId;
+          this.currentWaveCoverUrl = coverUrl;
+          if (this.pipPlayer.isOpen()) {
+            this.pipPlayer.update(this.buildPipState());
+          }
           void extractArtworkPalette(coverUrl).then((pal) => {
             if (this.currentTrack?.id === trackId) {
               this.currentPalette = pal;
