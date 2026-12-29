@@ -9,16 +9,17 @@ const NOISE_SVG_DATA_URL =
   'url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%27180%27 height=%27180%27%3E%3Cfilter id=%27n%27%3E%3CfeTurbulence type=%27fractalNoise%27 baseFrequency=%270.85%27 numOctaves=%272%27 stitchTiles=%27stitch%27/%3E%3C/filter%3E%3Crect width=%27180%27 height=%27180%27 filter=%27url(%23n)%27 opacity=%271%27/%3E%3C/svg%3E")';
 
 const IFRAME_TRANSPARENT_CSS = `
+  html {
+    color-scheme: normal !important;
+  }
   html,
   html body,
   html body #navigation-shell-right-side-container,
   html body main#main,
   html body main,
-  html body aside,
-  html body section[aria-label="Track header"],
   html body aside[aria-label="Track sidebar"],
   html body main > div,
-  html body main > div > div {
+  html body main > div > div:not([aria-label="Track header"]) {
     background-color: transparent !important;
     background-image: none !important;
   }

@@ -82,8 +82,18 @@ export const SHARED_TRANSPARENT_SELECTORS = `
   html body .soundTitle__tagContainer,
   html body .soundTitle__secondary,
   html body .g-type-shrinkwrap-inline,
+  html body .g-type-shrinkwrap-inline::before,
+  html body .g-type-shrinkwrap-inline::after,
   html body .g-type-shrinkwrap-inline > span,
+  html body .g-type-shrinkwrap-inline > a,
   html body .g-type-shrinkwrap-large-secondary,
+  html body .soundTitle__title::before,
+  html body .soundTitle__username::before,
+  html body .soundTitle__usernameHero a,
+  html body .soundTitle__usernameHero > a::before,
+  html body .playlistTrackCount,
+  html body .genericTrackCount,
+  html body .genericTrackCount.m-active,
   html body .fullHero__title,
   html body .fullHero__username,
   html body .fullHero__info,
@@ -94,10 +104,24 @@ export const SHARED_TRANSPARENT_SELECTORS = `
   html body .playControls .playbackSoundBadge__like,
   html body .playControls .playbackSoundBadge__follow,
   html body .playControls .ouwave-badge-like,
-  html body section[aria-label="Track header"],
   html body aside[aria-label="Track sidebar"],
   html body main,
   html body aside
+`;
+
+const HERO_BADGE_GLASS_CSS = `
+  html body .genericTrackCount,
+  html body .genericTrackCount.m-active {
+    background-color: rgba(255, 255, 255, 0.14) !important;
+    border: 1px solid rgba(255, 255, 255, 0.22) !important;
+    backdrop-filter: blur(10px) saturate(1.2) !important;
+    -webkit-backdrop-filter: blur(10px) saturate(1.2) !important;
+  }
+  html body iframe.webiIframeV2Layout,
+  html body iframe.webiIframe {
+    color-scheme: normal !important;
+    background: transparent !important;
+  }
 `;
 
 const TRANSPARENT_ATM_CSS = `
@@ -105,6 +129,7 @@ const TRANSPARENT_ATM_CSS = `
     background-color: transparent !important;
     background-image: none !important;
   }
+  ${HERO_BADGE_GLASS_CSS}
 
   #${LAYER_ID} {
     position: fixed;
@@ -126,21 +151,30 @@ const TRANSPARENT_ATM_CSS = `
   }
 `;
 
-const IFRAME_TRANSPARENT_CSS = `
-  html,
-  html body,
-  html body #navigation-shell-right-side-container,
-  html body main#main,
-  html body main,
-  html body aside,
-  html body section[aria-label="Track header"],
-  html body aside[aria-label="Track sidebar"],
-  html body main > div,
-  html body main > div > div {
-    background-color: transparent !important;
-    background-image: none !important;
-  }
-`;
+function buildIframeAtmosphereCss(palette: WavePalette, theme: SiteTheme, oled: boolean): string {
+  const grad = buildAmbientGradient(palette, theme, oled);
+  const bgFallback = theme === 'light' ? '#f5f6fa' : oled ? '#000000' : '#09090c';
+  // Preserve section[aria-label="Track header"] so SC's colored cover-art hero behind the waveform stays intact!
+  return `
+    html {
+      color-scheme: normal !important;
+      background-color: ${bgFallback} !important;
+      background-image: ${grad} !important;
+      background-attachment: fixed !important;
+      background-size: cover !important;
+    }
+    html body,
+    html body #navigation-shell-right-side-container,
+    html body main#main,
+    html body main,
+    html body aside[aria-label="Track sidebar"],
+    html body main > div,
+    html body main > div > div:not([aria-label="Track header"]) {
+      background-color: transparent !important;
+      background-image: none !important;
+    }
+  `;
+}
 
 function getWebiDoc(): Document | null {
   try {
@@ -206,6 +240,7 @@ export class AutoAtmosphereController {
   private enabled = false;
   private activeSlot = 0;
   private lastSignature = '';
+  private lastIframeCss = '';
   private iframeTimer: number | null = null;
 
   setState(
@@ -229,16 +264,20 @@ export class AutoAtmosphereController {
     }
 
     insertStyleAfterOled(document, STYLE_ID, TRANSPARENT_ATM_CSS);
+    const iframeCss = buildIframeAtmosphereCss(palette, theme, oled);
     const webi = getWebiDoc();
-    if (webi) insertStyleAfterOled(webi, STYLE_ID, IFRAME_TRANSPARENT_CSS);
+    if (webi) insertStyleAfterOled(webi, STYLE_ID, iframeCss);
 
     if (this.iframeTimer === null) {
       this.iframeTimer = window.setInterval(() => {
         if (!this.enabled) return;
         const doc = getWebiDoc();
-        if (doc) insertStyleAfterOled(doc, STYLE_ID, IFRAME_TRANSPARENT_CSS);
+        if (doc && this.lastIframeCss) {
+          insertStyleAfterOled(doc, STYLE_ID, this.lastIframeCss);
+        }
       }, 1000);
     }
+    this.lastIframeCss = iframeCss;
 
     let layer = document.getElementById(LAYER_ID) as HTMLDivElement | null;
     if (!layer) {
