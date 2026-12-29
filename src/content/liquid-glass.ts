@@ -570,8 +570,9 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
       -webkit-backdrop-filter: ${backdropBtn} !important;
     }
 
-    /* Centered symmetrical glass Play button (white icon by default on dark backdrop) */
+    /* Centered symmetrical glass Play button (ALWAYS crisp white icon on dark backdrop, smooth black on light backdrop) */
     html body .playControls .playControl {
+      position: relative !important;
       width: 36px !important;
       min-width: 36px !important;
       max-width: 36px !important;
@@ -589,11 +590,38 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
       flex: 0 0 36px !important;
       border-radius: 9999px !important;
       background: ${btnGlassBg} !important;
+      background-image: ${btnGlassBg} !important;
+      color: #ffffff !important;
       border: ${borderCss} !important;
       box-shadow: inset 0 2px 3px rgba(255, 255, 255, ${(0.3 + topSpec * 0.6).toFixed(3)}), inset 0 -3px 6px rgba(0, 0, 0, 0.18), 0 6px 18px rgba(0, 0, 0, ${(params.shadowAlpha * 1.1).toFixed(3)}) !important;
       backdrop-filter: ${backdropBtn} !important;
       -webkit-backdrop-filter: ${backdropBtn} !important;
-      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, filter 0.35s ease, background 0.35s ease, border-color 0.35s ease !important;
+      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, filter 0.35s ease, background 0.35s ease, border-color 0.35s ease, color 0.35s ease !important;
+    }
+    html body .playControls .playControl > * {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+    html body .playControls .playControl::before {
+      content: none !important;
+      display: none !important;
+    }
+    html body .playControls .playControl::after {
+      content: '' !important;
+      position: absolute !important;
+      inset: 0 !important;
+      display: block !important;
+      background-color: transparent !important;
+      background-repeat: no-repeat !important;
+      background-position: center !important;
+      background-size: 16px 16px !important;
+      pointer-events: none !important;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Cpath d='M8 5v14l11-7z'/%3E%3C/svg%3E") !important;
+      filter: none !important;
+      transition: filter 0.35s ease, opacity 0.25s ease !important;
+    }
+    html body .playControls .playControl.playing::after {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Crect x='6' y='5' width='4.2' height='14' rx='1'/%3E%3Crect x='13.8' y='5' width='4.2' height='14' rx='1'/%3E%3C/svg%3E") !important;
     }
     html body .playControls .playControl:hover {
       box-shadow: ${btnShadowHover} !important;
@@ -605,64 +633,94 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
     }
 
     /* Smooth adaptive white ↔ black icon transition based on real backdrop luminance */
-    html body .playControls .playControl::before,
-    html body .playControls .playControl::after,
-    html body .playControls .playControl svg,
     html body .playControls .skipControl::before,
+    html body .playControls .skipControl::after,
+    html body .playControls .skipControl > *,
     html body .playControls .skipControl svg,
     html body .playControls .shuffleControl::before,
+    html body .playControls .shuffleControl::after,
+    html body .playControls .shuffleControl > *,
     html body .playControls .shuffleControl svg,
     html body .playControls .repeatControl::before,
+    html body .playControls .repeatControl::after,
+    html body .playControls .repeatControl > *,
     html body .playControls .repeatControl svg,
     html body .playControls .volume__button::before,
+    html body .playControls .volume__button::after,
+    html body .playControls .volume__button > *,
     html body .playControls .volume__button svg,
     html body .playControls .playbackSoundBadge__showQueue::before,
+    html body .playControls .playbackSoundBadge__showQueue::after,
+    html body .playControls .playbackSoundBadge__showQueue > *,
     html body .playControls .playbackSoundBadge__showQueue svg,
     html body .playControls button.ouwave-lyrics-circle.bottom svg {
       transition: filter 0.35s ease, color 0.35s ease, fill 0.35s ease, stroke 0.35s ease !important;
     }
 
-    /* Default (dark backdrop): Play icon is crisp WHITE */
-    html body .playControls .playControl:not([data-ow-icon-tone='light'])::before,
-    html body .playControls .playControl:not([data-ow-icon-tone='light'])::after,
-    html body .playControls .playControl:not([data-ow-icon-tone='light']) svg {
-      filter: brightness(0) invert(1) !important;
+    /* Default (dark backdrop): non-active icons are crisp WHITE */
+    html body .playControls .skipControl:not([data-ow-icon-tone='light']),
+    html body .playControls .volume__button:not([data-ow-icon-tone='light']),
+    html body .playControls .playbackSoundBadge__showQueue:not([data-ow-icon-tone='light']),
+    html body .playControls .shuffleControl:not(.m-shuffling):not(.sc-button-selected):not([data-ow-icon-tone='light']),
+    html body .playControls .repeatControl:not(.m-one):not(.m-all):not(.sc-button-selected):not([data-ow-icon-tone='light']) {
+      color: #ffffff !important;
     }
     html body .playControls .skipControl:not([data-ow-icon-tone='light'])::before,
+    html body .playControls .skipControl:not([data-ow-icon-tone='light'])::after,
+    html body .playControls .skipControl:not([data-ow-icon-tone='light']) > *:not(.sc-visuallyhidden),
     html body .playControls .skipControl:not([data-ow-icon-tone='light']) svg,
     html body .playControls .volume__button:not([data-ow-icon-tone='light'])::before,
+    html body .playControls .volume__button:not([data-ow-icon-tone='light'])::after,
+    html body .playControls .volume__button:not([data-ow-icon-tone='light']) > *:not(.sc-visuallyhidden),
     html body .playControls .volume__button:not([data-ow-icon-tone='light']) svg,
     html body .playControls .playbackSoundBadge__showQueue:not([data-ow-icon-tone='light'])::before,
+    html body .playControls .playbackSoundBadge__showQueue:not([data-ow-icon-tone='light'])::after,
+    html body .playControls .playbackSoundBadge__showQueue:not([data-ow-icon-tone='light']) > *:not(.sc-visuallyhidden),
     html body .playControls .playbackSoundBadge__showQueue:not([data-ow-icon-tone='light']) svg,
     html body .playControls .shuffleControl:not(.m-shuffling):not(.sc-button-selected):not([data-ow-icon-tone='light'])::before,
+    html body .playControls .shuffleControl:not(.m-shuffling):not(.sc-button-selected):not([data-ow-icon-tone='light'])::after,
+    html body .playControls .shuffleControl:not(.m-shuffling):not(.sc-button-selected):not([data-ow-icon-tone='light']) > *:not(.sc-visuallyhidden),
     html body .playControls .shuffleControl:not(.m-shuffling):not(.sc-button-selected):not([data-ow-icon-tone='light']) svg,
     html body .playControls .repeatControl:not(.m-one):not(.m-all):not(.sc-button-selected):not([data-ow-icon-tone='light'])::before,
+    html body .playControls .repeatControl:not(.m-one):not(.m-all):not(.sc-button-selected):not([data-ow-icon-tone='light'])::after,
+    html body .playControls .repeatControl:not(.m-one):not(.m-all):not(.sc-button-selected):not([data-ow-icon-tone='light']) > *:not(.sc-visuallyhidden),
     html body .playControls .repeatControl:not(.m-one):not(.m-all):not(.sc-button-selected):not([data-ow-icon-tone='light']) svg {
       filter: brightness(0) invert(1) !important;
     }
 
-    /* Light backdrop behind button: smooth fade to crisp BLACK ink */
+    /* Light backdrop behind button: frosted white glass pill + smooth fade to crisp BLACK ink */
     html body .playControls [data-ow-icon-tone='light']:not(.ouwave-lyrics-circle) {
-      background: rgba(255, 255, 255, 0.34) !important;
+      background: rgba(255, 255, 255, 0.56) !important;
       border-color: rgba(0, 0, 0, 0.16) !important;
+      color: #111111 !important;
     }
-    html body .playControls .playControl[data-ow-icon-tone='light']::before,
-    html body .playControls .playControl[data-ow-icon-tone='light']::after,
-    html body .playControls .playControl[data-ow-icon-tone='light'] svg,
+    html body .playControls .playControl[data-ow-icon-tone='light']::after {
+      filter: brightness(0) !important;
+    }
     html body .playControls .skipControl[data-ow-icon-tone='light']::before,
+    html body .playControls .skipControl[data-ow-icon-tone='light']::after,
+    html body .playControls .skipControl[data-ow-icon-tone='light'] > *:not(.sc-visuallyhidden),
     html body .playControls .skipControl[data-ow-icon-tone='light'] svg,
     html body .playControls .volume__button[data-ow-icon-tone='light']::before,
+    html body .playControls .volume__button[data-ow-icon-tone='light']::after,
+    html body .playControls .volume__button[data-ow-icon-tone='light'] > *:not(.sc-visuallyhidden),
     html body .playControls .volume__button[data-ow-icon-tone='light'] svg,
     html body .playControls .playbackSoundBadge__showQueue[data-ow-icon-tone='light']::before,
+    html body .playControls .playbackSoundBadge__showQueue[data-ow-icon-tone='light']::after,
+    html body .playControls .playbackSoundBadge__showQueue[data-ow-icon-tone='light'] > *:not(.sc-visuallyhidden),
     html body .playControls .playbackSoundBadge__showQueue[data-ow-icon-tone='light'] svg,
     html body .playControls .shuffleControl[data-ow-icon-tone='light']:not(.m-shuffling):not(.sc-button-selected)::before,
+    html body .playControls .shuffleControl[data-ow-icon-tone='light']:not(.m-shuffling):not(.sc-button-selected)::after,
+    html body .playControls .shuffleControl[data-ow-icon-tone='light']:not(.m-shuffling):not(.sc-button-selected) > *:not(.sc-visuallyhidden),
     html body .playControls .shuffleControl[data-ow-icon-tone='light']:not(.m-shuffling):not(.sc-button-selected) svg,
     html body .playControls .repeatControl[data-ow-icon-tone='light']:not(.m-one):not(.m-all):not(.sc-button-selected)::before,
+    html body .playControls .repeatControl[data-ow-icon-tone='light']:not(.m-one):not(.m-all):not(.sc-button-selected)::after,
+    html body .playControls .repeatControl[data-ow-icon-tone='light']:not(.m-one):not(.m-all):not(.sc-button-selected) > *:not(.sc-visuallyhidden),
     html body .playControls .repeatControl[data-ow-icon-tone='light']:not(.m-one):not(.m-all):not(.sc-button-selected) svg {
       filter: brightness(0) !important;
     }
     html body .playControls button.ouwave-lyrics-circle.bottom[data-ow-icon-tone='light'] {
-      background: rgba(255, 255, 255, 0.36) !important;
+      background: rgba(255, 255, 255, 0.56) !important;
       border-color: rgba(0, 0, 0, 0.18) !important;
       color: #111111 !important;
     }
@@ -695,10 +753,20 @@ export class LiquidGlassController {
   private cachedDispKey = '';
   private iframeTimer: number | null = null;
   private contrastTimer: number | null = null;
+  private scrollRaf: number | null = null;
+  private scrollBound = false;
   private sampleCanvas: HTMLCanvasElement | null = null;
   private cachedBgSrc = '';
   private cachedBgImg: HTMLImageElement | null = null;
   private cachedBgImgLoaded = false;
+
+  private handleScrollOrResize = (): void => {
+    if (this.scrollRaf !== null) return;
+    this.scrollRaf = window.requestAnimationFrame(() => {
+      this.scrollRaf = null;
+      this.updateBottomBarContrast();
+    });
+  };
 
   setState(config: LiquidGlassConfig, theme: SiteTheme, oled: boolean): void {
     this.config = { ...config };
@@ -711,11 +779,14 @@ export class LiquidGlassController {
     media: HTMLVideoElement | HTMLImageElement,
     mediaW: number,
     mediaH: number,
-    rect: DOMRect,
+    containerRect: DOMRect,
+    targetRect: DOMRect,
     brightnessMul: number,
     dimAlpha: number,
   ): number | null {
-    if (mediaW <= 0 || mediaH <= 0 || window.innerWidth <= 0 || window.innerHeight <= 0) return null;
+    if (mediaW <= 0 || mediaH <= 0 || containerRect.width <= 0 || containerRect.height <= 0) {
+      return null;
+    }
     if (!this.sampleCanvas) {
       this.sampleCanvas = document.createElement('canvas');
       this.sampleCanvas.width = 4;
@@ -724,27 +795,25 @@ export class LiquidGlassController {
     const ctx = this.sampleCanvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return null;
 
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
     const mediaAspect = mediaW / mediaH;
-    const viewAspect = vw / vh;
-    let drawW = vw;
-    let drawH = vh;
-    let offsetX = 0;
-    let offsetY = 0;
+    const viewAspect = containerRect.width / containerRect.height;
+    let drawW = containerRect.width;
+    let drawH = containerRect.height;
+    let offsetX = containerRect.left;
+    let offsetY = containerRect.top;
     if (mediaAspect > viewAspect) {
-      drawH = vh;
-      drawW = vh * mediaAspect;
-      offsetX = (vw - drawW) / 2;
+      drawH = containerRect.height;
+      drawW = containerRect.height * mediaAspect;
+      offsetX = containerRect.left + (containerRect.width - drawW) / 2;
     } else {
-      drawW = vw;
-      drawH = vw / mediaAspect;
-      offsetY = (vh - drawH) / 2;
+      drawW = containerRect.width;
+      drawH = containerRect.width / mediaAspect;
+      offsetY = containerRect.top + (containerRect.height - drawH) / 2;
     }
-    const sx = ((rect.left - offsetX) / drawW) * mediaW;
-    const sy = ((rect.top - offsetY) / drawH) * mediaH;
-    const sw = Math.max(1, (rect.width / drawW) * mediaW);
-    const sh = Math.max(1, (rect.height / drawH) * mediaH);
+    const sx = ((targetRect.left - offsetX) / drawW) * mediaW;
+    const sy = ((targetRect.top - offsetY) / drawH) * mediaH;
+    const sw = Math.max(1, (targetRect.width / drawW) * mediaW);
+    const sh = Math.max(1, (targetRect.height / drawH) * mediaH);
 
     try {
       ctx.clearRect(0, 0, 4, 4);
@@ -764,11 +833,33 @@ export class LiquidGlassController {
     }
   }
 
-  private sampleDomLuminance(cx: number, cy: number): number {
+  private sampleDomLuminance(rect: DOMRect): number | null {
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
     try {
       const stack = document.elementsFromPoint(cx, cy);
       for (const el of stack) {
-        if (el.closest('.playControls')) continue;
+        if (
+          el.closest('.playControls') ||
+          el.id === 'ouwave-custom-bg-layer' ||
+          el.id === 'ouwave-atmosphere-layer' ||
+          el.closest('#ouwave-custom-bg-layer, #ouwave-atmosphere-layer')
+        ) {
+          continue;
+        }
+        // Sample visible non-tainted <img> scrolling right behind the button (e.g. bright track artwork!)
+        if (el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0) {
+          const imgLum = this.sampleMediaLuminance(
+            el,
+            el.naturalWidth,
+            el.naturalHeight,
+            el.getBoundingClientRect(),
+            rect,
+            1,
+            0,
+          );
+          if (imgLum !== null) return imgLum;
+        }
         const bg = getComputedStyle(el).backgroundColor;
         const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/.exec(bg);
         if (!m) continue;
@@ -779,7 +870,7 @@ export class LiquidGlassController {
     } catch {
       // Ignore
     }
-    return this.theme === 'light' ? 0.92 : 0.08;
+    return null;
   }
 
   private updateBottomBarContrast(): void {
@@ -816,7 +907,10 @@ export class LiquidGlassController {
         this.cachedBgImgLoaded = false;
         const img = new Image();
         img.onload = () => {
-          if (this.cachedBgSrc === rawUrl) this.cachedBgImgLoaded = true;
+          if (this.cachedBgSrc === rawUrl) {
+            this.cachedBgImgLoaded = true;
+            this.updateBottomBarContrast();
+          }
         };
         img.src = rawUrl;
         this.cachedBgImg = img;
@@ -827,32 +921,41 @@ export class LiquidGlassController {
       this.cachedBgImgLoaded = false;
     }
 
+    const bgElRect = (bgVideo ?? bgImgDiv)?.getBoundingClientRect() ?? null;
+
     for (const btn of buttons) {
       const rect = btn.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) continue;
 
-      let lum: number | null = null;
-      if (bgVideo && bgVideo.readyState >= 2) {
-        lum = this.sampleMediaLuminance(
-          bgVideo,
-          bgVideo.videoWidth,
-          bgVideo.videoHeight,
-          rect,
-          brightnessMul,
-          dimAlpha,
-        );
-      } else if (this.cachedBgImg && this.cachedBgImgLoaded) {
-        lum = this.sampleMediaLuminance(
-          this.cachedBgImg,
-          this.cachedBgImg.naturalWidth,
-          this.cachedBgImg.naturalHeight,
-          rect,
-          brightnessMul,
-          dimAlpha,
-        );
+      // 1. Prefer opaque foreground elements/images scrolling right behind the glass bar
+      let lum = this.sampleDomLuminance(rect);
+      // 2. If page is transparent over custom wallpaper, sample the exact wallpaper crop under this button
+      if (lum === null && bgElRect) {
+        if (bgVideo && bgVideo.readyState >= 2) {
+          lum = this.sampleMediaLuminance(
+            bgVideo,
+            bgVideo.videoWidth,
+            bgVideo.videoHeight,
+            bgElRect,
+            rect,
+            brightnessMul,
+            dimAlpha,
+          );
+        } else if (this.cachedBgImg && this.cachedBgImgLoaded) {
+          lum = this.sampleMediaLuminance(
+            this.cachedBgImg,
+            this.cachedBgImg.naturalWidth,
+            this.cachedBgImg.naturalHeight,
+            bgElRect,
+            rect,
+            brightnessMul,
+            dimAlpha,
+          );
+        }
       }
+      // 3. Fallback to site theme luminance
       if (lum === null) {
-        lum = this.sampleDomLuminance(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        lum = this.theme === 'light' ? 0.94 : 0.06;
       }
 
       const prev = btn.getAttribute('data-ow-icon-tone') === 'light' ? 'light' : 'dark';
@@ -904,6 +1007,15 @@ export class LiquidGlassController {
         clearInterval(this.contrastTimer);
         this.contrastTimer = null;
       }
+      if (this.scrollBound) {
+        window.removeEventListener('scroll', this.handleScrollOrResize, true);
+        window.removeEventListener('resize', this.handleScrollOrResize);
+        this.scrollBound = false;
+      }
+      if (this.scrollRaf !== null) {
+        cancelAnimationFrame(this.scrollRaf);
+        this.scrollRaf = null;
+      }
       document
         .querySelectorAll('.playControls [data-ow-icon-tone]')
         .forEach((el) => el.removeAttribute('data-ow-icon-tone'));
@@ -925,6 +1037,11 @@ export class LiquidGlassController {
     if (webi) this.applyToDoc(webi, css, svgMarkup);
 
     this.updateBottomBarContrast();
+    if (!this.scrollBound) {
+      this.scrollBound = true;
+      window.addEventListener('scroll', this.handleScrollOrResize, { capture: true, passive: true });
+      window.addEventListener('resize', this.handleScrollOrResize, { passive: true });
+    }
     if (this.contrastTimer === null) {
       this.contrastTimer = window.setInterval(() => {
         this.updateBottomBarContrast();
