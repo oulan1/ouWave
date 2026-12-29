@@ -207,6 +207,9 @@ class OuWaveContentApp {
   private nativePalette: WavePalette = DEFAULT_SC_PALETTE;
   private lastNativeArtUrl = '';
   private crossfadeInProgress = false;
+  private navSeq = 0;
+  private lastPrevClickAt = 0;
+  private preloadingQueue = false;
   private sessionContext: SessionContext = createEmptySessionContext();
   private lastSkippedGenre = '';
   private consecutiveGenreSkips = 0;
@@ -1192,6 +1195,12 @@ class OuWaveContentApp {
   }
 
   private async preloadNextStream(): Promise<void> {
+    if (this.queue.length < 5 && !this.preloadingQueue) {
+      this.preloadingQueue = true;
+      void this.rebuildQueue().finally(() => {
+        this.preloadingQueue = false;
+      });
+    }
     const next = this.queue[0];
     if (!next) return;
     if (this.hotCache.getPreloadedNext()?.track.id === next.id) return;
@@ -1458,8 +1467,12 @@ class OuWaveContentApp {
   }
 
   private async playNext(fromEnd: boolean): Promise<void> {
+    const mySeq = ++this.navSeq;
+    this.crossfadeInProgress = false;
+
+    // Fire-and-forget scoring so manual Next feels instantaneous!
     if (!fromEnd && this.currentTrack) {
-      await this.finalizeCurrentTrackScoring();
+      void this.finalizeCurrentTrackScoring();
     }
 
     // Store current stream in hot 3-slot LRU before moving forward (zero extra network calls)
@@ -1469,10 +1482,14 @@ class OuWaveContentApp {
 
     // If stepping forward inside session history
     if (this.historyCursor > 0) {
-      this.historyCursor -= 1;
-      const target = this.sessionHistoryList[this.historyCursor];
+      const targetIdx = this.historyCursor - 1;
+      const target = this.sessionHistoryList[targetIdx];
       if (target) {
+        this.historyCursor = targetIdx;
+        this.loading = true;
+        this.renderWave();
         const resolved = await this.hotCache.resolveHistoryItem(target);
+        if (mySeq !== this.navSeq) return;
         if (resolved) {
           await this.activateStream(resolved, false);
           return;
@@ -1481,61 +1498,96 @@ class OuWaveContentApp {
     }
     this.historyCursor = -1;
 
-    if (this.queue.length < 3) {
+    // Show immediate loading feedback on the very first click
+    this.loading = true;
+    this.renderWave();
+
+    if (this.queue.length < 2) {
       await this.rebuildQueue();
+      if (mySeq !== this.navSeq) return;
     }
 
     if (this.queue.length === 0) {
+      this.loading = false;
       this.showStatus('Ожидание сессии SoundCloud… Обновите ленту или подождите секунду', 3800);
       return;
     }
 
     let nextStream: ResolvedTrackStream | null = null;
-    while (this.queue.length > 0 && !nextStream) {
+    let attempts = 0;
+    while (this.queue.length > 0 && !nextStream && attempts < 4) {
+      if (mySeq !== this.navSeq) return;
+      attempts += 1;
       const candidate = this.queue.shift()!;
       const preloaded = this.hotCache.consumePreloadedNext(candidate.id);
-      nextStream = preloaded ?? (await resolveTrackStream(candidate, this.session));
+      if (preloaded) {
+        nextStream = preloaded;
+      } else {
+        // Optimistically display candidate title while stream URL resolves
+        this.currentTrack = candidate;
+        this.renderWave();
+        nextStream = await resolveTrackStream(candidate, this.session);
+      }
     }
 
+    if (mySeq !== this.navSeq) return;
     if (!nextStream) {
+      this.loading = false;
       this.showStatus('Не удалось получить поток — обновляю очередь…', 3000);
       await this.rebuildQueue();
       return;
     }
 
-    // Manual Next gets a crisp 0.35s crossfade when crossfade mode is enabled
-    const manualFade = !fromEnd && this.crossfadeSeconds >= 2 ? 0.35 : 0;
-    await this.activateStream(nextStream, true, manualFade);
+    // Instant crisp switch on manual Next (never stall for up to 4.5s on a crossfade pre-buffer!)
+    await this.activateStream(nextStream, true, 0);
     void this.preloadNextStream();
   }
 
   private async playPrevious(): Promise<void> {
-    if (this.player && this.player.audio.currentTime > 5) {
+    const now = Date.now();
+    const isDoubleClick = now - this.lastPrevClickAt < 2500;
+    this.lastPrevClickAt = now;
+
+    // Only restart current song if playing > 8s AND it wasn't just clicked (so 1 click back works fast!)
+    if (!isDoubleClick && this.player && this.player.audio.currentTime > 8) {
       this.player.seekTo(0);
       const d = scoreReplay(this.rewardedSeekOrReplay);
       if (d.artistDelta > 0 && this.currentTrack) {
         this.rewardedSeekOrReplay = true;
-        await this.applyTrackWeights(this.currentTrack, d.artistDelta, d.genreTagDelta);
+        void this.applyTrackWeights(this.currentTrack, d.artistDelta, d.genreTagDelta);
         recordSessionFeedback(this.sessionContext, this.currentTrack, 'replay');
       }
       return;
     }
 
-    const nextIdx = this.historyCursor + 1;
+    const mySeq = ++this.navSeq;
+    this.crossfadeInProgress = false;
+
+    // Skip index 0 when it is the currently playing track!
+    let nextIdx = this.historyCursor < 0 ? 0 : this.historyCursor + 1;
+    while (
+      nextIdx < this.sessionHistoryList.length &&
+      this.currentTrack &&
+      this.sessionHistoryList[nextIdx].trackId === this.currentTrack.id
+    ) {
+      nextIdx += 1;
+    }
+
     const item = this.sessionHistoryList[nextIdx];
     if (!item) return;
 
+    this.historyCursor = nextIdx;
     this.loading = true;
     this.renderWave();
 
     const resolved = await this.hotCache.resolveHistoryItem(item);
+    if (mySeq !== this.navSeq) return;
     if (!resolved) {
       this.loading = false;
       this.showStatus('Не удалось загрузить трек из истории');
       return;
     }
 
-    this.historyCursor = nextIdx;
     await this.activateStream(resolved, false);
   }
 

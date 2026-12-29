@@ -110,7 +110,6 @@ export class NativeEqBridge {
       ) {
         self.knownElements.add(this);
         self.bindPlayStateEvents(this);
-        self.onNativePlay();
         void self.tryAttachIfSafe(this);
       }
       return origPlay.call(this);
@@ -184,6 +183,10 @@ export class NativeEqBridge {
     });
     el.addEventListener('playing', () => {
       retryAttach();
+      // Only pause «Моя волна» when native SC audio actually plays audible media (never on silent probes/empty src)
+      if (!el.muted && el.volume > 0.01 && Boolean(el.currentSrc || el.src)) {
+        this.onNativePlay();
+      }
       emit(false, true);
     });
     el.addEventListener('loadedmetadata', retryAttach);
