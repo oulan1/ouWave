@@ -85,6 +85,7 @@ import {
   setCrossfadeSeconds,
   setCustomBgConfig,
   setEqualizerSettings,
+  setHideUnavailableTracks,
   setLiquidGlassConfig,
   setLocalizerEnabled,
   setOledEnabled,
@@ -114,6 +115,7 @@ import { AccentThemeController } from './accent-theme';
 import { AutoAtmosphereController } from './auto-atmosphere';
 import { CustomBackgroundController } from './custom-background';
 import { DomOptimizer } from './dom-optimizer';
+import { UnavailableTracksHider } from './hide-unavailable';
 import { LiquidGlassController } from './liquid-glass';
 import { OledModeController } from './oled-mode';
 import { SnowOverlay } from './snow-overlay';
@@ -176,6 +178,7 @@ class OuWaveContentApp {
   private eqSettings: EqualizerSettings = DEFAULT_EQ_SETTINGS;
   private localizerEnabled = true;
   private adBlockEnabled = true;
+  private hideUnavailableTracks = false;
   private ramOptimizationEnabled = true;
   private memStats: MemoryStats | null = null;
   private trimStatus: string | null = null;
@@ -213,6 +216,7 @@ class OuWaveContentApp {
   private oledController = new OledModeController();
   private snowOverlay = new SnowOverlay();
   private adBlocker = new SoundCloudAdBlocker();
+  private unavailableHider = new UnavailableTracksHider();
   private supporterBadges = new SupporterBadges();
   private historyTab: WaveHistoryTab;
   private pipPlayer: PipMiniPlayer;
@@ -438,6 +442,7 @@ class OuWaveContentApp {
     this.eqSettings = stored.equalizer;
     this.localizerEnabled = stored.localizerEnabled;
     this.adBlockEnabled = stored.adBlockEnabled;
+    this.hideUnavailableTracks = stored.hideUnavailableTracks;
     this.ramOptimizationEnabled = stored.ramOptimizationEnabled;
     this.tasteOnlyMode = stored.tasteOnlyMode;
     this.snowEnabled = stored.snowEnabled;
@@ -451,6 +456,7 @@ class OuWaveContentApp {
     this.defaultPlaylistTitle = stored.defaultPlaylistTitle;
     this.domOptimizer.setEnabled(stored.ramOptimizationEnabled);
     this.adBlocker.setEnabled(stored.adBlockEnabled);
+    this.unavailableHider.setEnabled(stored.hideUnavailableTracks);
     this.accentTheme.setColor(this.accentColor);
     this.oledController.setState(this.oledEnabled, this.theme);
     this.syncAutoAtmosphere();
@@ -508,6 +514,12 @@ class OuWaveContentApp {
         const enabled = Boolean(changes[STORAGE_KEYS.adBlockEnabled].newValue);
         this.adBlockEnabled = enabled;
         this.adBlocker.setEnabled(enabled);
+        this.renderEq();
+      }
+      if (changes[STORAGE_KEYS.hideUnavailableTracks]) {
+        const enabled = Boolean(changes[STORAGE_KEYS.hideUnavailableTracks].newValue);
+        this.hideUnavailableTracks = enabled;
+        this.unavailableHider.setEnabled(enabled);
         this.renderEq();
       }
       if (changes[STORAGE_KEYS.tasteOnlyMode]) {
@@ -2383,6 +2395,7 @@ class OuWaveContentApp {
         localizerEnabled={this.localizerEnabled}
         tasteOnlyMode={this.tasteOnlyMode}
         adBlockEnabled={this.adBlockEnabled}
+        hideUnavailableTracks={this.hideUnavailableTracks}
         ramOptimizationEnabled={this.ramOptimizationEnabled}
         memStats={this.memStats}
         trimStatus={this.trimStatus}
@@ -2484,6 +2497,12 @@ class OuWaveContentApp {
           this.adBlocker.setEnabled(enabled);
           this.renderEq();
           void setAdBlockEnabled(enabled);
+        }}
+        onToggleHideUnavailable={(enabled) => {
+          this.hideUnavailableTracks = enabled;
+          this.unavailableHider.setEnabled(enabled);
+          this.renderEq();
+          void setHideUnavailableTracks(enabled);
         }}
         onToggleRamOpt={(enabled) => {
           this.ramOptimizationEnabled = enabled;

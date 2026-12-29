@@ -47,7 +47,8 @@ export function classifyTrackLanguage(track: ScTrack): Exclude<LanguageFilter, '
 }
 
 export function hasPlayableFullTranscoding(track: ScTrack): boolean {
-  if (track.policy && track.policy.toUpperCase() === 'SNIP') return false;
+  const policy = track.policy?.toUpperCase();
+  if (policy === 'SNIP' || policy === 'BLOCK') return false;
   const transcodings = track.media?.transcodings;
   if (!transcodings || transcodings.length === 0) return false;
   return transcodings.some(

@@ -51,7 +51,7 @@ function emptyState(): ScScoringState {
 }
 
 describe('filters', () => {
-  it('drops own tracks, SNIP tracks, snipped-only transcodings, and out-of-range durations', () => {
+  it('drops own tracks, SNIP tracks, BLOCK tracks, snipped-only transcodings, and out-of-range durations', () => {
     const candidates = [
       makeTrack({ id: 1, user_id: 42 }), // own track -> drop
       makeTrack({ id: 2, policy: 'SNIP' }), // snip -> drop
@@ -70,6 +70,7 @@ describe('filters', () => {
       makeTrack({ id: 4, duration: 25_000 }), // <35s -> drop
       makeTrack({ id: 5, duration: 650_000 }), // >10m -> drop
       makeTrack({ id: 6, user_id: 999, duration: 180_000 }), // valid
+      makeTrack({ id: 7, policy: 'BLOCK' }), // geo/license blocked -> drop
     ];
 
     const out = filterCandidates(candidates, {

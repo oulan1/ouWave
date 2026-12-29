@@ -4,12 +4,14 @@ export interface SystemSettingsProps {
   localizerEnabled: boolean;
   tasteOnlyMode: boolean;
   adBlockEnabled: boolean;
+  hideUnavailableTracks: boolean;
   ramOptimizationEnabled: boolean;
   memStats: MemoryStats | null;
   trimStatus: string | null;
   onToggleLocalizer: (enabled: boolean) => void;
   onToggleTasteOnly: (enabled: boolean) => void;
   onToggleAdBlock: (enabled: boolean) => void;
+  onToggleHideUnavailable: (enabled: boolean) => void;
   onToggleRamOpt: (enabled: boolean) => void;
   onRefreshMemory: () => void;
   onTrimNow: () => void;
@@ -23,12 +25,14 @@ export function SystemSettings({
   localizerEnabled,
   tasteOnlyMode,
   adBlockEnabled,
+  hideUnavailableTracks,
   ramOptimizationEnabled,
   memStats,
   trimStatus,
   onToggleLocalizer,
   onToggleTasteOnly,
   onToggleAdBlock,
+  onToggleHideUnavailable,
   onToggleRamOpt,
   onRefreshMemory,
   onTrimNow,
@@ -78,6 +82,23 @@ export function SystemSettings({
               type="checkbox"
               checked={adBlockEnabled}
               onChange={(e) => onToggleAdBlock((e.target as HTMLInputElement).checked)}
+            />
+            <span class="eq-switch-track" />
+          </label>
+        </div>
+
+        <div class="eq-extra-item">
+          <div class="eq-extra-text">
+            <span class="eq-extra-title">Скрывать недоступные треки</span>
+            <span class="eq-extra-desc">
+              Прячет серые треки с пометкой «Недоступно в регионе» внутри плейлистов
+            </span>
+          </div>
+          <label class="eq-switch">
+            <input
+              type="checkbox"
+              checked={hideUnavailableTracks}
+              onChange={(e) => onToggleHideUnavailable((e.target as HTMLInputElement).checked)}
             />
             <span class="eq-switch-track" />
           </label>

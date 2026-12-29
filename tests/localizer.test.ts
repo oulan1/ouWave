@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { translateDynamicString } from '../src/content/i18n/pluralize';
 import { SoundCloudLocalizer } from '../src/content/i18n/localizer';
+import { isUnavailableTrackRow } from '../src/content/hide-unavailable';
 
 describe('localizer and pluralization', () => {
   it('pluralizes relative dates and counters accurately in Russian', () => {
@@ -15,6 +16,29 @@ describe('localizer and pluralization', () => {
     expect(translateDynamicString('neketke@example.com (Primary)')).toBe(
       'neketke@example.com (Основной)',
     );
+    expect(translateDynamicString('Not available in Russian Federation')).toBe(
+      'Недоступно в России',
+    );
+    expect(translateDynamicString('Not available in Belarus')).toBe('Недоступно в Беларуси');
+    expect(translateDynamicString('Not available in Wakanda')).toBe('Недоступно в Wakanda');
+  });
+
+  it('detects unavailable playlist rows without matching song titles', () => {
+    document.body.innerHTML = `
+      <li id="r1" class="trackList__item">
+        <a class="trackItem__trackTitle">Regular Song</a>
+        <span class="trackItem__additional">Not available in Russian Federation</span>
+      </li>
+      <li id="r2" class="trackList__item">
+        <a class="trackItem__trackTitle">Not available in Paris</a>
+      </li>
+      <li id="r3" class="trackList__item m-disabled">
+        <a class="trackItem__trackTitle">Blocked Track</a>
+      </li>
+    `;
+    expect(isUnavailableTrackRow(document.getElementById('r1')!)).toBe(true);
+    expect(isUnavailableTrackRow(document.getElementById('r2')!)).toBe(false);
+    expect(isUnavailableTrackRow(document.getElementById('r3')!)).toBe(true);
   });
 
   it('translates Artist Studio, More menu, and Settings strings including select options', () => {

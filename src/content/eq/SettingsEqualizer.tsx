@@ -39,6 +39,7 @@ export interface SettingsEqualizerProps {
   localizerEnabled: boolean;
   tasteOnlyMode: boolean;
   adBlockEnabled: boolean;
+  hideUnavailableTracks: boolean;
   ramOptimizationEnabled: boolean;
   memStats: MemoryStats | null;
   trimStatus: string | null;
@@ -55,6 +56,7 @@ export interface SettingsEqualizerProps {
   onToggleLocalizer: (enabled: boolean) => void;
   onToggleTasteOnly: (enabled: boolean) => void;
   onToggleAdBlock: (enabled: boolean) => void;
+  onToggleHideUnavailable: (enabled: boolean) => void;
   onToggleRamOpt: (enabled: boolean) => void;
   onRefreshMemory: () => void;
   onTrimNow: () => void;
@@ -82,6 +84,7 @@ export function SettingsEqualizer({
   localizerEnabled,
   tasteOnlyMode,
   adBlockEnabled,
+  hideUnavailableTracks,
   ramOptimizationEnabled,
   memStats,
   trimStatus,
@@ -98,6 +101,7 @@ export function SettingsEqualizer({
   onToggleLocalizer,
   onToggleTasteOnly,
   onToggleAdBlock,
+  onToggleHideUnavailable,
   onToggleRamOpt,
   onRefreshMemory,
   onTrimNow,
@@ -434,12 +438,14 @@ export function SettingsEqualizer({
           localizerEnabled={localizerEnabled}
           tasteOnlyMode={tasteOnlyMode}
           adBlockEnabled={adBlockEnabled}
+          hideUnavailableTracks={hideUnavailableTracks}
           ramOptimizationEnabled={ramOptimizationEnabled}
           memStats={memStats}
           trimStatus={trimStatus}
           onToggleLocalizer={onToggleLocalizer}
           onToggleTasteOnly={onToggleTasteOnly}
           onToggleAdBlock={onToggleAdBlock}
+          onToggleHideUnavailable={onToggleHideUnavailable}
           onToggleRamOpt={onToggleRamOpt}
           onRefreshMemory={onRefreshMemory}
           onTrimNow={onTrimNow}

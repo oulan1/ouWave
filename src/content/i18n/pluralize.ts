@@ -178,6 +178,51 @@ export function translateDynamicString(input: string): string | null {
     return `${primaryEmailMatch[1].trim()} (Основной)`;
   }
 
+  // "Not available in <Country>" -> "Недоступно в <Страна>"
+  const COUNTRY_PREP_RU: Record<string, string> = {
+    'russian federation': 'России',
+    russia: 'России',
+    belarus: 'Беларуси',
+    ukraine: 'Украине',
+    kazakhstan: 'Казахстане',
+    uzbekistan: 'Узбекистане',
+    georgia: 'Грузии',
+    armenia: 'Армении',
+    azerbaijan: 'Азербайджане',
+    'united states': 'США',
+    'united states of america': 'США',
+    usa: 'США',
+    'united kingdom': 'Великобритании',
+    uk: 'Великобритании',
+    germany: 'Германии',
+    france: 'Франции',
+    italy: 'Италии',
+    spain: 'Испании',
+    poland: 'Польше',
+    netherlands: 'Нидерландах',
+    canada: 'Канаде',
+    australia: 'Австралии',
+    japan: 'Японии',
+    'south korea': 'Южной Корее',
+    china: 'Китае',
+    turkey: 'Турции',
+    türkiye: 'Турции',
+    brazil: 'Бразилии',
+    india: 'Индии',
+    finland: 'Финляндии',
+    sweden: 'Швеции',
+    norway: 'Норвегии',
+    latvia: 'Латвии',
+    lithuania: 'Литве',
+    estonia: 'Эстонии',
+  };
+  const notAvailMatch = trimmed.match(/^Not available in\s+(.+)$/i);
+  if (notAvailMatch) {
+    const rawCountry = notAvailMatch[1].trim().replace(/\.$/, '');
+    const mapped = COUNTRY_PREP_RU[rawCountry.toLowerCase()];
+    return `Недоступно в ${mapped ?? rawCountry}`;
+  }
+
   // "Updated X ago"
   const updatedMatch = trimmed.match(/^Updated\s+(.+)$/i);
   if (updatedMatch) {

@@ -221,6 +221,7 @@ export interface ExtensionSettings {
   localizerEnabled: boolean;
   ramOptimizationEnabled: boolean;
   adBlockEnabled: boolean;
+  hideUnavailableTracks: boolean;
   tasteOnlyMode: boolean;
   snowEnabled: boolean;
   oledEnabled: boolean;
@@ -240,6 +241,7 @@ export const STORAGE_KEYS = {
   localizerEnabled: 'ouwave_localizer_enabled',
   ramOptimizationEnabled: 'ouwave_ram_opt_enabled',
   adBlockEnabled: 'ouwave_adblock_enabled',
+  hideUnavailableTracks: 'ouwave_hide_unavailable_tracks',
   tasteOnlyMode: 'ouwave_taste_only_mode',
   snowEnabled: 'ouwave_snow_enabled',
   oledEnabled: 'ouwave_oled_enabled',

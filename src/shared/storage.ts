@@ -152,6 +152,7 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
     STORAGE_KEYS.localizerEnabled,
     STORAGE_KEYS.ramOptimizationEnabled,
     STORAGE_KEYS.adBlockEnabled,
+    STORAGE_KEYS.hideUnavailableTracks,
     STORAGE_KEYS.tasteOnlyMode,
     STORAGE_KEYS.snowEnabled,
     STORAGE_KEYS.oledEnabled,
@@ -219,6 +220,7 @@ export async function getStorageValues(): Promise<ExtensionSettings> {
       typeof raw[STORAGE_KEYS.adBlockEnabled] === 'boolean'
         ? raw[STORAGE_KEYS.adBlockEnabled]
         : true,
+    hideUnavailableTracks: Boolean(raw[STORAGE_KEYS.hideUnavailableTracks]),
     tasteOnlyMode,
     snowEnabled: Boolean(raw[STORAGE_KEYS.snowEnabled]),
     oledEnabled: Boolean(raw[STORAGE_KEYS.oledEnabled]),
@@ -256,6 +258,10 @@ export async function setRamOptimizationEnabled(enabled: boolean): Promise<void>
 
 export async function setAdBlockEnabled(enabled: boolean): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEYS.adBlockEnabled]: enabled });
+}
+
+export async function setHideUnavailableTracks(enabled: boolean): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.hideUnavailableTracks]: enabled });
 }
 
 export async function setTasteOnlyMode(enabled: boolean): Promise<void> {
