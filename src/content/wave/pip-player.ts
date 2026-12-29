@@ -1,12 +1,19 @@
+import type { LyricLine } from '../../shared/lyrics';
+
 export interface PipState {
   title: string;
   artist: string;
   artworkUrl: string;
+  accentColor?: string;
   playing: boolean;
   liked: boolean;
   currentTime: number;
   duration: number;
   activeLyric: string;
+  lyricLine?: LyricLine | null;
+  lyricLineKey?: string;
+  lyricWordIndex?: number;
+  nextLyric?: string;
   isWave: boolean;
 }
 
@@ -17,6 +24,7 @@ export interface PipHandlers {
   onSeek: (sec: number) => void;
   onToggleLike: () => void;
   onDislike: () => void;
+  onClose?: () => void;
 }
 
 interface DocumentPiP {
@@ -36,12 +44,16 @@ function fmt(sec: number): string {
 }
 
 /**
- * Always-on-top floating mini-player using Chrome/Edge/Brave/Opera Document Picture-in-Picture API.
+ * Always-on-top floating mini-player using Chrome/Edge/Brave/Opera Document Picture-in-Picture API
+ * with smooth, larger word-by-word karaoke highlighting.
  */
 export class PipMiniPlayer {
   private pipWin: Window | null = null;
   private handlers: PipHandlers;
   private state: PipState | null = null;
+  private lastLineKey = '';
+  private lastWordIdx = -2;
+  private lastNextText = '';
 
   constructor(handlers: PipHandlers) {
     this.handlers = handlers;
@@ -65,12 +77,16 @@ export class PipMiniPlayer {
       return { ok: false, reason: 'Браузер не поддерживает Picture-in-Picture для окон' };
     }
     try {
-      const win = await api.requestWindow({ width: 380, height: 224 });
+      const win = await api.requestWindow({ width: 410, height: 264 });
       this.pipWin = win;
+      this.lastLineKey = '';
+      this.lastWordIdx = -2;
+      this.lastNextText = '';
       this.setupWindow(win);
       this.update(initialState);
       win.addEventListener('pagehide', () => {
         this.pipWin = null;
+        this.handlers.onClose?.();
       });
       return { ok: true };
     } catch {
@@ -79,12 +95,14 @@ export class PipMiniPlayer {
   }
 
   close(): void {
+    const win = this.pipWin;
+    this.pipWin = null;
     try {
-      this.pipWin?.close();
+      win?.close();
     } catch {
       // Ignore
     }
-    this.pipWin = null;
+    this.handlers.onClose?.();
   }
 
   private setupWindow(win: Window): void {
@@ -94,6 +112,9 @@ export class PipMiniPlayer {
 
     const style = doc.createElement('style');
     style.textContent = `
+      :root {
+        --pip-accent: #ff5500;
+      }
       * { box-sizing: border-box; }
       html, body {
         margin: 0;
@@ -108,12 +129,12 @@ export class PipMiniPlayer {
       }
       .bg {
         position: fixed;
-        inset: -24px;
+        inset: -28px;
         background-size: cover;
         background-position: center;
-        filter: blur(28px) saturate(1.4) brightness(0.36);
+        filter: blur(30px) saturate(1.45) brightness(0.32);
         z-index: 0;
-        transition: background-image 0.35s ease;
+        transition: background-image 0.45s ease;
       }
       .card {
         position: relative;
@@ -122,7 +143,7 @@ export class PipMiniPlayer {
         flex-direction: column;
         justify-content: space-between;
         height: 100%;
-        padding: 14px 16px;
+        padding: 14px 16px 13px 16px;
         gap: 8px;
       }
       .top {
@@ -132,9 +153,9 @@ export class PipMiniPlayer {
         min-width: 0;
       }
       .art {
-        width: 56px;
-        height: 56px;
-        border-radius: 6px;
+        width: 54px;
+        height: 54px;
+        border-radius: 8px;
         object-fit: cover;
         background: rgba(255,255,255,0.08);
         flex-shrink: 0;
@@ -145,10 +166,10 @@ export class PipMiniPlayer {
         flex: 1;
         display: flex;
         flex-direction: column;
-        gap: 3px;
+        gap: 2px;
       }
       .title {
-        font-size: 14px;
+        font-size: 14.5px;
         font-weight: 700;
         white-space: nowrap;
         overflow: hidden;
@@ -161,16 +182,63 @@ export class PipMiniPlayer {
         overflow: hidden;
         text-overflow: ellipsis;
       }
-      .lyric {
+      .lyric-box {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        min-height: 60px;
+        padding: 4px 6px;
+        gap: 4px;
+      }
+      .lyric-active {
+        font-size: 16.5px;
+        font-weight: 800;
+        line-height: 1.28;
+        letter-spacing: -0.01em;
+        color: #ffffff;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        text-shadow: 0 2px 14px rgba(0, 0, 0, 0.55);
+        animation: pipLineIn 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      @keyframes pipLineIn {
+        from { opacity: 0.15; transform: translateY(8px) scale(0.985); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      .lyric-word {
+        display: inline-block;
+        color: rgba(255, 255, 255, 0.42);
+        transform: scale(1);
+        transform-origin: center;
+        transition: color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+                    opacity 0.18s ease,
+                    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+                    text-shadow 0.2s ease;
+        will-change: transform, color;
+      }
+      .lyric-word.past {
+        color: rgba(255, 255, 255, 0.96);
+      }
+      .lyric-word.active {
+        color: #ffffff;
+        transform: scale(1.06);
+        text-shadow: 0 0 14px color-mix(in srgb, var(--pip-accent) 75%, white 25%),
+                     0 2px 10px rgba(0, 0, 0, 0.55);
+      }
+      .lyric-next {
         font-size: 12px;
         font-weight: 600;
-        color: #ff9a66;
+        color: rgba(255, 255, 255, 0.42);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
-        min-height: 16px;
-        text-align: center;
-        opacity: 0.95;
+        max-width: 100%;
+        min-height: 15px;
+        transition: opacity 0.28s ease;
       }
       .seek-row {
         display: flex;
@@ -190,7 +258,7 @@ export class PipMiniPlayer {
       .seek-bg {
         position: relative;
         width: 100%;
-        height: 3px;
+        height: 3.5px;
         border-radius: 99px;
         background: rgba(255,255,255,0.22);
         overflow: hidden;
@@ -198,8 +266,10 @@ export class PipMiniPlayer {
       .seek-fill {
         position: absolute;
         inset: 0 auto 0 0;
-        background: #ff5500;
+        background: var(--pip-accent);
         width: 0%;
+        border-radius: 99px;
+        transition: width 0.08s linear;
       }
       .controls {
         display: flex;
@@ -209,7 +279,7 @@ export class PipMiniPlayer {
       }
       button {
         border: none;
-        background: rgba(255,255,255,0.08);
+        background: rgba(255,255,255,0.1);
         color: #fff;
         width: 32px;
         height: 32px;
@@ -218,16 +288,20 @@ export class PipMiniPlayer {
         align-items: center;
         justify-content: center;
         cursor: pointer;
-        transition: transform 0.12s ease, background-color 0.12s ease;
+        transition: transform 0.12s ease, background-color 0.14s ease, color 0.14s ease;
       }
-      button:hover { background: rgba(255,255,255,0.18); transform: scale(1.06); }
+      button:hover { background: rgba(255,255,255,0.2); transform: scale(1.06); }
+      button:active { transform: scale(0.95); }
       button.play {
         width: 40px;
         height: 40px;
-        background: #ff5500;
+        background: var(--pip-accent);
       }
-      button.play:hover { background: #ff6a1f; }
-      button.liked { color: #ff5500; background: rgba(255,85,0,0.18); }
+      button.play:hover { filter: brightness(1.1); }
+      button.liked {
+        color: var(--pip-accent);
+        background: rgba(255,255,255,0.16);
+      }
     `;
     doc.head.appendChild(style);
 
@@ -241,7 +315,10 @@ export class PipMiniPlayer {
             <div class="artist" id="pip-artist">SoundCloud</div>
           </div>
         </div>
-        <div class="lyric" id="pip-lyric"></div>
+        <div class="lyric-box">
+          <div class="lyric-active" id="pip-lyric"></div>
+          <div class="lyric-next" id="pip-next"></div>
+        </div>
         <div class="seek-row">
           <span id="pip-cur">0:00</span>
           <div class="seek" id="pip-seek"><div class="seek-bg"><div class="seek-fill" id="pip-fill"></div></div></div>
@@ -255,7 +332,7 @@ export class PipMiniPlayer {
             <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
           </button>
           <button id="pip-play" class="play" title="Пуск / Пауза"></button>
-          <button id="pip-next" title="Далее">
+          <button id="pip-next-btn" title="Далее">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zm-10 0 8.5 6L6 18z"/></svg>
           </button>
           <button id="pip-like" title="Лайк">
@@ -267,7 +344,7 @@ export class PipMiniPlayer {
 
     doc.getElementById('pip-play')?.addEventListener('click', () => this.handlers.onTogglePlay());
     doc.getElementById('pip-prev')?.addEventListener('click', () => this.handlers.onPrev());
-    doc.getElementById('pip-next')?.addEventListener('click', () => this.handlers.onNext());
+    doc.getElementById('pip-next-btn')?.addEventListener('click', () => this.handlers.onNext());
     doc.getElementById('pip-like')?.addEventListener('click', () => this.handlers.onToggleLike());
     doc.getElementById('pip-dislike')?.addEventListener('click', () => this.handlers.onDislike());
     doc.getElementById('pip-seek')?.addEventListener('click', (ev) => {
@@ -286,10 +363,17 @@ export class PipMiniPlayer {
     if (!this.isOpen() || !this.pipWin) return;
     const doc = this.pipWin.document;
 
+    if (state.accentColor) {
+      doc.documentElement.style.setProperty('--pip-accent', state.accentColor);
+    }
+
     const bg = doc.getElementById('pip-bg') as HTMLElement | null;
     const art = doc.getElementById('pip-art') as HTMLImageElement | null;
     if (state.artworkUrl) {
-      if (bg) bg.style.backgroundImage = `url("${state.artworkUrl}")`;
+      if (bg) {
+        const bgUrl = `url("${state.artworkUrl}")`;
+        if (bg.style.backgroundImage !== bgUrl) bg.style.backgroundImage = bgUrl;
+      }
       if (art && art.src !== state.artworkUrl) art.src = state.artworkUrl;
     }
 
@@ -297,8 +381,53 @@ export class PipMiniPlayer {
     if (title && title.textContent !== state.title) title.textContent = state.title;
     const artist = doc.getElementById('pip-artist');
     if (artist && artist.textContent !== state.artist) artist.textContent = state.artist;
-    const lyric = doc.getElementById('pip-lyric');
-    if (lyric && lyric.textContent !== state.activeLyric) lyric.textContent = state.activeLyric;
+
+    // Smooth word-by-word karaoke line rendering (rebuilds spans ONLY when line changes!)
+    const lyricEl = doc.getElementById('pip-lyric');
+    const lineKey = state.lyricLineKey ?? state.activeLyric;
+    const wordIdx = state.lyricWordIndex ?? -1;
+    if (lyricEl) {
+      if (lineKey !== this.lastLineKey) {
+        this.lastLineKey = lineKey;
+        this.lastWordIdx = -2;
+        const words = state.lyricLine?.words;
+        lyricEl.innerHTML = '';
+        if (words && words.length > 0) {
+          words.forEach((w, idx) => {
+            const span = doc.createElement('span');
+            span.className = 'lyric-word';
+            span.dataset.wi = String(idx);
+            span.textContent = w.text;
+            lyricEl.appendChild(span);
+            if (idx < words.length - 1) {
+              lyricEl.appendChild(doc.createTextNode(' '));
+            }
+          });
+        } else {
+          lyricEl.textContent = state.activeLyric;
+        }
+        // Retrigger smooth slide/fade entrance cleanly on line change
+        lyricEl.style.animation = 'none';
+        void lyricEl.offsetWidth;
+        lyricEl.style.animation = '';
+      }
+
+      if (wordIdx !== this.lastWordIdx) {
+        this.lastWordIdx = wordIdx;
+        const spans = lyricEl.querySelectorAll<HTMLSpanElement>('.lyric-word');
+        spans.forEach((sp, idx) => {
+          sp.classList.toggle('past', wordIdx >= 0 && idx < wordIdx);
+          sp.classList.toggle('active', wordIdx >= 0 && idx === wordIdx);
+        });
+      }
+    }
+
+    const nextEl = doc.getElementById('pip-next');
+    const nextText = state.nextLyric ?? '';
+    if (nextEl && nextText !== this.lastNextText) {
+      this.lastNextText = nextText;
+      nextEl.textContent = nextText;
+    }
 
     const cur = doc.getElementById('pip-cur');
     if (cur) cur.textContent = fmt(state.currentTime);
@@ -312,9 +441,13 @@ export class PipMiniPlayer {
 
     const play = doc.getElementById('pip-play');
     if (play) {
-      play.innerHTML = state.playing
-        ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>'
-        : '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="margin-left:2px"><path d="M8 5v14l11-7z"/></svg>';
+      const targetKey = state.playing ? 'pause' : 'play';
+      if (play.dataset.state !== targetKey) {
+        play.dataset.state = targetKey;
+        play.innerHTML = state.playing
+          ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>'
+          : '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="margin-left:2px"><path d="M8 5v14l11-7z"/></svg>';
+      }
     }
 
     const like = doc.getElementById('pip-like');

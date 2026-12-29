@@ -234,6 +234,7 @@ class OuWaveContentApp {
   private boostBar: VolumeBoostBar;
   private historyTab: WaveHistoryTab;
   private pipPlayer: PipMiniPlayer;
+  private pipTickTimer: number | null = null;
   private player: WaveAudioPlayer | null = null;
   private hotCache: HotHistoryCache;
 
@@ -422,6 +423,13 @@ class OuWaveContentApp {
       },
       onDislike: () => {
         if (this.waveOwnsBottomBar) void this.handleDislike();
+      },
+      onClose: () => {
+        this.stopPipTicker();
+        // Always refresh the on-page Wave banner & bottom bar when returning from PiP!
+        this.syncMounts();
+        this.renderWave();
+        this.syncBottomBar();
       },
     });
     this.boostBar = new VolumeBoostBar((next) => {
@@ -696,6 +704,20 @@ class OuWaveContentApp {
         void this.probeBottomPlayerLyrics();
       }
     }, 400);
+
+    // Re-sync Wave banner whenever user switches back to the SoundCloud tab or window focus
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        this.syncMounts();
+        this.renderWave();
+        this.syncBottomBar();
+      }
+    });
+    window.addEventListener('focus', () => {
+      this.syncMounts();
+      this.renderWave();
+      this.syncBottomBar();
+    });
 
     const mo = new MutationObserver(() => {
       if (this.routeObserverTimer !== null) return;
@@ -2176,16 +2198,45 @@ class OuWaveContentApp {
     }
   }
 
+  private startPipTicker(): void {
+    if (this.pipTickTimer !== null) return;
+    this.pipTickTimer = window.setInterval(() => {
+      if (!this.pipPlayer.isOpen()) {
+        this.stopPipTicker();
+        return;
+      }
+      this.pipPlayer.update(this.buildPipState());
+    }, 70);
+  }
+
+  private stopPipTicker(): void {
+    if (this.pipTickTimer !== null) {
+      clearInterval(this.pipTickTimer);
+      this.pipTickTimer = null;
+    }
+  }
+
   private async handleTogglePip(): Promise<void> {
     const res = await this.pipPlayer.toggle(this.buildPipState());
+    if (this.pipPlayer.isOpen()) {
+      this.startPipTicker();
+    } else {
+      this.stopPipTicker();
+    }
     if (!res.ok && res.reason) {
       this.showStatus(res.reason, 3200);
     }
   }
 
   private buildPipState() {
+    const accentColor = this.getEffectiveAccentColor();
     if (this.waveOwnsBottomBar && this.currentTrack) {
-      const idx = findActiveLyricIndex(this.waveLyrics, this.currentTime).lineIndex;
+      const liveTime = this.player?.audio.currentTime ?? this.currentTime;
+      const active = findActiveLyricIndex(this.waveLyrics, liveTime);
+      const lineIdx = active.lineIndex;
+      const line = lineIdx >= 0 && this.waveLyrics ? this.waveLyrics.lines[lineIdx] ?? null : null;
+      const nextLine =
+        lineIdx >= 0 && this.waveLyrics ? this.waveLyrics.lines[lineIdx + 1]?.text ?? '' : '';
       return {
         title: this.currentTrack.title,
         artist: this.currentTrack.user?.username ?? '',
@@ -2193,11 +2244,16 @@ class OuWaveContentApp {
           this.currentTrack.artwork_url || this.currentTrack.user?.avatar_url,
           't200x200',
         ),
+        accentColor,
         playing: this.playing,
         liked: this.currentLiked,
-        currentTime: this.currentTime,
+        currentTime: liveTime,
         duration: this.duration,
-        activeLyric: idx >= 0 && this.waveLyrics ? this.waveLyrics.lines[idx]?.text ?? '' : '',
+        activeLyric: line?.text ?? '',
+        lyricLine: line,
+        lyricLineKey: `${this.currentTrack.id}:${lineIdx}`,
+        lyricWordIndex: active.wordIndex,
+        nextLyric: nextLine,
         isWave: true,
       };
     }
@@ -2206,11 +2262,15 @@ class OuWaveContentApp {
     const lyrics = this.bottomNativeLyrics ?? this.pageLyrics;
     const t = this.nativeKaraokeTime || this.readBottomTimelineSeconds();
     const dur = this.nativeKaraokeDuration || this.readBottomTimelineTotalSeconds();
-    const idx = findActiveLyricIndex(lyrics, t).lineIndex;
+    const active = findActiveLyricIndex(lyrics, t);
+    const lineIdx = active.lineIndex;
+    const line = lineIdx >= 0 && lyrics ? lyrics.lines[lineIdx] ?? null : null;
+    const nextLine = lineIdx >= 0 && lyrics ? lyrics.lines[lineIdx + 1]?.text ?? '' : '';
     return {
       title: bottom?.title ?? 'SoundCloud',
       artist: bottom?.artist ?? '',
       artworkUrl: bottom?.artworkUrl ?? '',
+      accentColor,
       playing:
         this.nativePlaying ||
         Boolean(document.querySelector('.playControls .playControl.playing')),
@@ -2219,7 +2279,11 @@ class OuWaveContentApp {
       ),
       currentTime: t,
       duration: dur,
-      activeLyric: idx >= 0 && lyrics ? lyrics.lines[idx]?.text ?? '' : '',
+      activeLyric: line?.text ?? '',
+      lyricLine: line,
+      lyricLineKey: `${bottom?.title ?? ''}:${lineIdx}`,
+      lyricWordIndex: active.wordIndex,
+      nextLyric: nextLine,
       isWave: false,
     };
   }

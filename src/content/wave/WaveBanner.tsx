@@ -257,6 +257,10 @@ export function WaveBanner(props: WaveBannerProps) {
 
   const [failedArtUrls, setFailedArtUrls] = useState<string[]>([]);
   const [extArt, setExtArt] = useState<{ trackId: number; url: string } | null>(null);
+  useEffect(() => {
+    setFailedArtUrls([]);
+    setExtArt((prev) => (prev && prev.trackId === props.track?.id ? prev : null));
+  }, [props.track?.id]);
   const realArtUrl = props.track?.artwork_url ?? '';
   const avatarFallbackUrl = props.track?.user?.avatar_url ?? '';
   const extUrlForTrack =
