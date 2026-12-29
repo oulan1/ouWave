@@ -1,5 +1,6 @@
 import { DEFAULT_CUSTOM_BG_CONFIG } from '../shared/storage';
 import type { CustomBackgroundConfig } from '../shared/types';
+import { SHARED_TRANSPARENT_SELECTORS } from './auto-atmosphere';
 
 const LAYER_ID = 'ouwave-custom-bg-layer';
 const STYLE_ID = 'ouwave-custom-bg-style';
@@ -7,56 +8,54 @@ const STYLE_ID = 'ouwave-custom-bg-style';
 const NOISE_SVG_DATA_URL =
   'url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%27180%27 height=%27180%27%3E%3Cfilter id=%27n%27%3E%3CfeTurbulence type=%27fractalNoise%27 baseFrequency=%270.85%27 numOctaves=%272%27 stitchTiles=%27stitch%27/%3E%3C/filter%3E%3Crect width=%27180%27 height=%27180%27 filter=%27url(%23n)%27 opacity=%271%27/%3E%3C/svg%3E")';
 
-const TRANSPARENT_PAGE_CSS = `
+const IFRAME_TRANSPARENT_CSS = `
   html,
-  body,
-  #app,
-  #content,
-  .l-container,
-  .l-main,
-  .l-fluid-fixed,
-  .l-inner-fullwidth,
-  .l-collection,
-  .collection,
-  .collection__section,
-  .discover__main,
-  .discover__section,
-  .stream,
-  .stream__main,
-  .streamSidebar,
-  .l-sidebar-right,
-  .settingsPage,
-  .sc-background-light,
-  .sc-background-dark,
-  .mixedSelectionModule,
-  .playableTile,
-  .playableTile__description,
-  .playableTile__mainHeading,
-  .playableTile__usernameHeading,
-  .sound,
-  .sound__body,
-  .soundList__item,
-  .trackItem,
-  .trackItem__content,
-  .soundTitle__title,
-  .soundTitle__titleHeroContainer,
-  .soundTitle__usernameHeroContainer,
-  .soundTitle__tagContainer,
-  .soundTitle__secondary,
-  .fullHero__title,
-  .fullHero__username,
-  .fullHero__info,
-  .fullListenHero__info,
-  .listenDetails,
-  .listenArtworkInfo,
-  .systemPlaylist__info,
-  .systemPlaylistDetails__trackCount,
-  .sc-label-private,
-  .playControls .playbackSoundBadge__like,
-  .playControls .playbackSoundBadge__follow,
-  .playControls .ouwave-badge-like,
-  main,
-  aside {
+  html body,
+  html body #navigation-shell-right-side-container,
+  html body main#main,
+  html body main,
+  html body aside,
+  html body section[aria-label="Track header"],
+  html body aside[aria-label="Track sidebar"],
+  html body main > div,
+  html body main > div > div {
+    background-color: transparent !important;
+    background-image: none !important;
+  }
+`;
+
+function getWebiDoc(): Document | null {
+  try {
+    const iframe = document.querySelector<HTMLIFrameElement>(
+      'iframe.webiIframeV2Layout, iframe.webiIframe',
+    );
+    const doc = iframe?.contentDocument;
+    if (!doc || !doc.body) return null;
+    if (doc.location?.pathname?.includes('/pages/standby')) return null;
+    return doc;
+  } catch {
+    return null;
+  }
+}
+
+function insertStyleAfterOled(doc: Document, css: string): void {
+  let style = doc.getElementById(STYLE_ID) as HTMLStyleElement | null;
+  if (!style) {
+    style = doc.createElement('style');
+    style.id = STYLE_ID;
+  }
+  if (style.textContent !== css) style.textContent = css;
+  const head = doc.head || doc.documentElement;
+  const lgStyle = doc.getElementById('ouwave-liquid-glass-style');
+  if (lgStyle && lgStyle.parentNode === head) {
+    head.insertBefore(style, lgStyle);
+  } else {
+    head.appendChild(style);
+  }
+}
+
+const TRANSPARENT_PAGE_CSS = `
+  ${SHARED_TRANSPARENT_SELECTORS} {
     background-color: transparent !important;
     background-image: none !important;
   }
@@ -138,6 +137,7 @@ export class CustomBackgroundController {
   private mediaUrl = '';
   private isVideo = false;
   private visibilityBound = false;
+  private iframeTimer: number | null = null;
 
   private handleVisibility = (): void => {
     const video = document.querySelector<HTMLVideoElement>(`#${LAYER_ID} .ow-bg-video`);
@@ -176,6 +176,11 @@ export class CustomBackgroundController {
       layer.remove();
     }
     document.getElementById(STYLE_ID)?.remove();
+    getWebiDoc()?.getElementById(STYLE_ID)?.remove();
+    if (this.iframeTimer !== null) {
+      clearInterval(this.iframeTimer);
+      this.iframeTimer = null;
+    }
   }
 
   private apply(): void {
@@ -185,14 +190,16 @@ export class CustomBackgroundController {
       return;
     }
 
-    let style = document.getElementById(STYLE_ID) as HTMLStyleElement | null;
-    if (!style) {
-      style = document.createElement('style');
-      style.id = STYLE_ID;
-      style.textContent = TRANSPARENT_PAGE_CSS;
+    insertStyleAfterOled(document, TRANSPARENT_PAGE_CSS);
+    const webi = getWebiDoc();
+    if (webi) insertStyleAfterOled(webi, IFRAME_TRANSPARENT_CSS);
+    if (this.iframeTimer === null) {
+      this.iframeTimer = window.setInterval(() => {
+        if (!this.config.enabled || !this.mediaUrl) return;
+        const doc = getWebiDoc();
+        if (doc) insertStyleAfterOled(doc, IFRAME_TRANSPARENT_CSS);
+      }, 1000);
     }
-    // Keep custom wallpaper transparency above OLED's solid #000 page backgrounds
-    (document.head || document.documentElement).appendChild(style);
 
     let layer = document.getElementById(LAYER_ID) as HTMLDivElement | null;
     if (!layer) {
