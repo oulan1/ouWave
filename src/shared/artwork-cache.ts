@@ -135,7 +135,7 @@ export async function captureArtworkToCache(
   if (!rawUrl || rawUrl.startsWith('data:')) return memoryCache.get(trackId) ?? null;
 
   const existing = memoryCache.get(trackId);
-  if (existing?.dataUrl) return existing;
+  if (existing?.dataUrl && existing.resolvedUrl === rawUrl) return existing;
 
   const attemptKey = `${trackId}|${rawUrl}`;
   if (attemptedKeys.has(attemptKey) || inFlightTrackIds.has(trackId)) {

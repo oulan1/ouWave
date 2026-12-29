@@ -25,6 +25,22 @@ function rgbToHex(r: number, g: number, b: number): string {
   );
 }
 
+function ensureReadableAccent(rgb: [number, number, number]): [number, number, number] {
+  const [r, g, b] = rgb;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const lum = (max + min) / 510;
+  // Lift overly dark colors or deepen near-white colors so UI buttons stay legible
+  if (lum < 0.32 && max > 0) {
+    const boost = 0.56 / Math.max(0.18, max / 255);
+    return [clampChannel(r * boost), clampChannel(g * boost), clampChannel(b * boost)];
+  }
+  if (lum > 0.84) {
+    return [clampChannel(r * 0.72), clampChannel(g * 0.72), clampChannel(b * 0.72)];
+  }
+  return rgb;
+}
+
 export async function extractArtworkPalette(url?: string | null): Promise<WavePalette> {
   if (!url) return DEFAULT_SC_PALETTE;
   const cached = paletteCache.get(url);
@@ -32,7 +48,9 @@ export async function extractArtworkPalette(url?: string | null): Promise<WavePa
 
   return new Promise((resolve) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (!url.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
     img.decoding = 'async';
 
     const timeout = window.setTimeout(() => resolve(DEFAULT_SC_PALETTE), 3000);
@@ -78,15 +96,16 @@ export async function extractArtworkPalette(url?: string | null): Promise<WavePa
           }
         }
 
-        const primary = rgbToHex(...bestRgb);
+        const primaryRgb = ensureReadableAccent(bestRgb);
+        const primary = rgbToHex(...primaryRgb);
         const secondary =
           count > 0
             ? rgbToHex(rSum / count, gSum / count, bSum / count)
-            : DEFAULT_SC_PALETTE.secondary;
+            : primary;
         const palette: WavePalette = {
           primary,
           secondary,
-          accent: DEFAULT_SC_PALETTE.primary,
+          accent: primary,
         };
         if (paletteCache.size > 40) {
           const oldest = paletteCache.keys().next().value;

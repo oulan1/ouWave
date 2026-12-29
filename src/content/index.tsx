@@ -1,6 +1,7 @@
 import { render } from 'preact';
 import {
   clearArtworkMemoryCache,
+  getMemoryCachedArtwork,
   hydrateArtworkCache,
   notifyArtworkEvicted,
 } from '../shared/artwork-cache';
@@ -197,6 +198,7 @@ class OuWaveContentApp {
   private crossfadeSeconds = 0;
   private liquidGlassConfig: LiquidGlassConfig = { ...DEFAULT_LIQUID_GLASS_CONFIG };
   private accentColor = DEFAULT_ACCENT_COLOR;
+  private lastEffectiveAccent = DEFAULT_ACCENT_COLOR;
   private autoAtmosphereEnabled = false;
   private bgConfig: CustomBackgroundConfig = { ...DEFAULT_CUSTOM_BG_CONFIG };
   private bgMediaUrl = '';
@@ -584,8 +586,10 @@ class OuWaveContentApp {
       if (changes[STORAGE_KEYS.autoAtmosphereEnabled]) {
         this.autoAtmosphereEnabled = Boolean(changes[STORAGE_KEYS.autoAtmosphereEnabled].newValue);
         this.syncAutoAtmosphere();
-        this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
+        this.applyEffectiveAccent(true);
+        this.renderWave();
         this.renderEq();
+        this.renderKaraoke();
       }
       if (changes[STORAGE_KEYS.crossfadeSeconds]) {
         this.crossfadeSeconds = Number(changes[STORAGE_KEYS.crossfadeSeconds].newValue) || 0;
@@ -612,10 +616,10 @@ class OuWaveContentApp {
       }
       if (changes[STORAGE_KEYS.accentColor]) {
         this.accentColor = sanitizeAccentColor(changes[STORAGE_KEYS.accentColor].newValue);
-        this.accentTheme.setColor(this.accentColor);
-        this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
-        this.applyAccentToHosts();
+        this.applyEffectiveAccent(true);
+        this.renderWave();
         this.renderEq();
+        this.renderKaraoke();
       }
       if (changes[STORAGE_KEYS.customBackground]?.newValue) {
         const prevHasImage = this.bgConfig.hasImage;
@@ -1397,11 +1401,15 @@ class OuWaveContentApp {
     this.renderWave();
     void this.loadWaveLyrics(stream.track);
     void extractArtworkPalette(
-      stream.track.artwork_url || stream.track.user?.avatar_url || '',
+      stream.track.artwork_url ||
+        getMemoryCachedArtwork(stream.track.id)?.dataUrl ||
+        stream.track.user?.avatar_url ||
+        '',
     ).then((pal) => {
       if (this.currentTrack?.id === stream.track.id) {
         this.currentPalette = pal;
         this.syncAutoAtmosphere();
+        this.applyEffectiveAccent();
         this.renderWave();
       }
     });
@@ -2336,14 +2344,33 @@ class OuWaveContentApp {
     this.renderEq();
   }
 
+  private getEffectiveAccentColor(): string {
+    if (!this.autoAtmosphereEnabled) return this.accentColor;
+    const raw = this.waveOwnsBottomBar
+      ? this.currentPalette.primary
+      : this.nativePalette.primary;
+    return sanitizeAccentColor(raw || this.accentColor);
+  }
+
+  private applyEffectiveAccent(force = false): void {
+    const eff = this.getEffectiveAccentColor();
+    if (!force && eff === this.lastEffectiveAccent) return;
+    this.lastEffectiveAccent = eff;
+    this.accentTheme.setColor(eff);
+    this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
+    this.applyAccentToHosts();
+  }
+
   private syncAutoAtmosphere(nativeArtworkUrl?: string): void {
     if (!this.autoAtmosphereEnabled) {
       this.autoAtm.setState(false, this.currentPalette, this.theme, this.oledEnabled);
+      this.applyEffectiveAccent();
       return;
     }
     const owns = this.waveOwnsBottomBar && Boolean(this.currentTrack);
     if (owns) {
       this.autoAtm.setState(true, this.currentPalette, this.theme, this.oledEnabled);
+      this.applyEffectiveAccent();
       return;
     }
     const url = nativeArtworkUrl?.trim() || '';
@@ -2354,6 +2381,7 @@ class OuWaveContentApp {
           this.nativePalette = pal;
           if (!this.waveOwnsBottomBar && this.autoAtmosphereEnabled) {
             this.autoAtm.setState(true, pal, this.theme, this.oledEnabled);
+            this.applyEffectiveAccent();
           }
         }
       });
@@ -2362,6 +2390,7 @@ class OuWaveContentApp {
       this.nativePalette = DEFAULT_SC_PALETTE;
     }
     this.autoAtm.setState(true, this.nativePalette, this.theme, this.oledEnabled);
+    this.applyEffectiveAccent();
   }
 
   private renderWave(): void {
@@ -2392,7 +2421,7 @@ class OuWaveContentApp {
         tasteOnlyMode={this.tasteOnlyMode}
         oledEnabled={this.oledEnabled}
         liquidGlassIntensity={this.liquidGlassConfig.intensity}
-        accentColor={this.accentColor}
+        accentColor={this.getEffectiveAccentColor()}
         defaultPlaylistTitle={this.defaultPlaylistTitle}
         addedToPlaylist={Boolean(this.currentTrack && this.addedPlaylistTrackId === this.currentTrack.id)}
         getAudioBands={() =>
@@ -2417,6 +2446,17 @@ class OuWaveContentApp {
         onOpenLyrics={() => void this.openLyricsFromContext()}
         onTogglePip={() => void this.handleTogglePip()}
         onChangeFilters={(f) => void this.handleChangeFilters(f)}
+        onCoverLoaded={(trackId, coverUrl) => {
+          if (this.currentTrack?.id !== trackId) return;
+          void extractArtworkPalette(coverUrl).then((pal) => {
+            if (this.currentTrack?.id === trackId) {
+              this.currentPalette = pal;
+              this.syncAutoAtmosphere();
+              this.applyEffectiveAccent();
+              this.renderWave();
+            }
+          });
+        }}
       />,
       this.waveMountRoot,
     );
@@ -2490,9 +2530,7 @@ class OuWaveContentApp {
         }}
         onChangeAccent={(color) => {
           this.accentColor = sanitizeAccentColor(color);
-          this.accentTheme.setColor(this.accentColor);
-          this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
-          this.applyAccentToHosts();
+          this.applyEffectiveAccent(true);
           this.renderWave();
           this.renderEq();
           this.renderKaraoke();
@@ -2503,8 +2541,10 @@ class OuWaveContentApp {
           this.syncAutoAtmosphere(
             this.waveOwnsBottomBar ? undefined : readBottomPlayerMeta()?.artworkUrl,
           );
-          this.liquidGlass.setState(this.liquidGlassConfig, this.theme, this.oledEnabled);
+          this.applyEffectiveAccent(true);
+          this.renderWave();
           this.renderEq();
+          this.renderKaraoke();
           void setAutoAtmosphereEnabled(enabled);
         }}
         onChangeBgConfig={(next) => {

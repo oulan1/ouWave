@@ -48,6 +48,7 @@ export interface WaveBannerProps {
   onOpenLyrics?: () => void;
   onTogglePip?: () => void;
   onChangeFilters: (next: WaveFilters) => void;
+  onCoverLoaded?: (trackId: number, coverUrl: string) => void;
 }
 
 function formatTime(sec: number): string {
@@ -256,26 +257,35 @@ export function WaveBanner(props: WaveBannerProps) {
 
   const [failedArtUrls, setFailedArtUrls] = useState<string[]>([]);
   const [extArt, setExtArt] = useState<{ trackId: number; url: string } | null>(null);
-  // Reuse the single canonical SC artwork URL first; if SC CDN fails, fall back to Apple Music / Deezer!
-  const scArtCandidates = [
-    props.track?.artwork_url ?? '',
-    props.track?.user?.avatar_url ?? '',
-  ].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx);
+  const realArtUrl = props.track?.artwork_url ?? '';
+  const avatarFallbackUrl = props.track?.user?.avatar_url ?? '';
   const extUrlForTrack =
     props.track && extArt?.trackId === props.track.id ? extArt.url : '';
-  const allArtCandidates = extUrlForTrack
-    ? [...scArtCandidates, extUrlForTrack]
-    : scArtCandidates;
+  // Prefer real track cover + Apple Music / Deezer cover before falling back to artist avatar!
+  const allArtCandidates = [realArtUrl, extUrlForTrack, avatarFallbackUrl].filter(
+    (u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx,
+  );
   const artwork = allArtCandidates.find((u) => !failedArtUrls.includes(u)) ?? '';
+  const isAvatarArt =
+    Boolean(artwork) &&
+    artwork === avatarFallbackUrl &&
+    Boolean(realArtUrl || extUrlForTrack);
 
-  // Trigger Apple Music / Deezer cover lookup only when SC covers are missing or failed
+  // Trigger Apple Music / Deezer cover lookup when real track artwork is missing or failed
   useEffect(() => {
     const t = props.track;
     if (!t) return;
-    const scExhausted = scArtCandidates.every((u) => failedArtUrls.includes(u));
-    if (!scExhausted || (extArt && extArt.trackId === t.id)) return;
+    const realFailed = !realArtUrl || failedArtUrls.includes(realArtUrl);
+    if (!realFailed || (extArt && extArt.trackId === t.id)) return;
     const cached = getMemoryCachedArtwork(t.id);
-    if (cached?.dataUrl || (cached?.resolvedUrl && !failedArtUrls.includes(cached.resolvedUrl))) {
+    // Ignore stale cached avatar URLs if the track has its own artwork_url
+    const cachedIsAvatar =
+      Boolean(avatarFallbackUrl) && cached?.resolvedUrl === avatarFallbackUrl && Boolean(realArtUrl);
+    if (
+      cached &&
+      !cachedIsAvatar &&
+      (cached.dataUrl || (cached.resolvedUrl && !failedArtUrls.includes(cached.resolvedUrl)))
+    ) {
       setExtArt({ trackId: t.id, url: cached.dataUrl || cached.resolvedUrl! });
       return;
     }
@@ -288,7 +298,7 @@ export function WaveBanner(props: WaveBannerProps) {
     return () => {
       cancelled = true;
     };
-  }, [props.track?.id, failedArtUrls.length]);
+  }, [props.track?.id, realArtUrl, avatarFallbackUrl, failedArtUrls.length, extArt?.trackId]);
 
   const visibleGenres = genreQuery.trim()
     ? SC_GENRES.filter((g) => g.toLowerCase().includes(genreQuery.trim().toLowerCase()))
@@ -401,12 +411,16 @@ export function WaveBanner(props: WaveBannerProps) {
                   alt=""
                   loading="eager"
                   onLoad={(ev) => {
-                    if (props.track?.id && !artwork.startsWith('data:')) {
+                    // Only cache real track artwork (NEVER artist avatars!)
+                    if (props.track?.id && !isAvatarArt && !artwork.startsWith('data:')) {
                       void captureArtworkToCache(
                         props.track.id,
                         ev.currentTarget as HTMLImageElement,
                         artwork,
                       );
+                    }
+                    if (props.track?.id && !isAvatarArt && props.onCoverLoaded) {
+                      props.onCoverLoaded(props.track.id, artwork);
                     }
                   }}
                   onError={() => {

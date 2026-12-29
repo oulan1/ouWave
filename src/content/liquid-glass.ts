@@ -306,6 +306,9 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
     body .playControls,
     body .playControls__inner,
     body .playControls__soundBadge,
+    body .playControls .playbackSoundBadge__like,
+    body .playControls .playbackSoundBadge__follow,
+    body .playControls .ouwave-badge-like,
     body .playControls .playControls__shuffle,
     body .playControls .playControls__repeat,
     body .playControls .playControls__volume,
@@ -564,8 +567,8 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
     body .sc-button-cta,
     body .sc-button-orange {
       background: ${btnOrangeBg} !important;
-      border: 1px solid rgba(255, 210, 180, ${(0.25 + topSpec * 0.45).toFixed(3)}) !important;
-      box-shadow: inset 0 1.2px 0 rgba(255, 235, 220, ${(topSpec * 0.85).toFixed(3)}), inset 0 -2px 5px rgba(120, 28, 0, 0.32), 0 6px 18px rgba(255, 85, 0, 0.32) !important;
+      border: 1px solid rgba(255, 255, 255, ${(0.22 + topSpec * 0.35).toFixed(3)}) !important;
+      box-shadow: inset 0 1.2px 0 rgba(255, 255, 255, ${(topSpec * 0.65).toFixed(3)}), inset 0 -2px 5px rgba(0, 0, 0, 0.25), 0 6px 18px rgba(${ar}, ${ag}, ${ab}, 0.32) !important;
       backdrop-filter: ${backdropBtn} !important;
       -webkit-backdrop-filter: ${backdropBtn} !important;
     }

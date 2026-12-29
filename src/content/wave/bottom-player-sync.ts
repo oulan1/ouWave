@@ -165,7 +165,7 @@ export class BottomPlayerSync {
         cursor: pointer;
       }
       .ouwave-badge-art-fallback {
-        color: #ff5500;
+        color: var(--ow-accent, #ff5500);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -218,7 +218,7 @@ export class BottomPlayerSync {
         text-overflow: ellipsis;
         cursor: pointer;
       }
-      .ouwave-badge-title:hover { color: #ff5500 !important; }
+      .ouwave-badge-title:hover { color: var(--ow-accent, #ff5500) !important; }
       body.theme-light .ouwave-badge-title,
       body.theme-light .ouwave-badge-title:link,
       body.theme-light .ouwave-badge-title:visited,
@@ -242,7 +242,7 @@ export class BottomPlayerSync {
       }
       .ouwave-badge-like:hover,
       .ouwave-badge-like.liked {
-        color: #ff5500;
+        color: var(--ow-accent, #ff5500);
       }
       .ouwave-timeline {
         display: flex;
@@ -260,7 +260,7 @@ export class BottomPlayerSync {
         min-width: 34px;
         text-align: center;
       }
-      .ouwave-tl-time.passed { color: #ff5500; }
+      .ouwave-tl-time.passed { color: var(--ow-accent, #ff5500); }
       .ouwave-tl-bar-wrap {
         position: relative;
         flex: 1;
@@ -280,7 +280,7 @@ export class BottomPlayerSync {
       .ouwave-tl-fill {
         position: absolute;
         inset: 0 auto 0 0;
-        background: #ff5500;
+        background: var(--ow-accent, #ff5500);
         border-radius: 99px;
       }
       .ouwave-tl-handle {
@@ -289,7 +289,7 @@ export class BottomPlayerSync {
         width: 8px;
         height: 8px;
         border-radius: 50%;
-        background: #ff5500;
+        background: var(--ow-accent, #ff5500);
         transform: translate(-50%, -50%);
         opacity: 0;
         transition: opacity 0.12s ease;
@@ -522,11 +522,10 @@ export class BottomPlayerSync {
     // Wave sibling badge (leaves SoundCloud's native React badge 100% untouched!)
     const badge = this.ensureWaveBadge(root);
     if (badge) {
-      const primaryArt = state.track.artwork_url || state.track.user?.avatar_url || '';
-      const fallbackArt =
-        state.track.artwork_url && state.track.user?.avatar_url
-          ? state.track.user.avatar_url
-          : '';
+      const realArt = state.track.artwork_url || '';
+      const avatarArt = state.track.user?.avatar_url || '';
+      const primaryArt = realArt || avatarArt;
+      const fallbackArt = realArt && avatarArt ? avatarArt : '';
       const img = badge.querySelector<HTMLImageElement>('.ouwave-badge-art');
       if (img && img.dataset.owTrackId !== String(state.track.id)) {
         const trackObj = state.track;
@@ -535,18 +534,27 @@ export class BottomPlayerSync {
         img.dataset.owRetried = '0';
         img.dataset.owExtTried = '0';
         img.dataset.owFallback = fallbackArt;
+        img.dataset.owAvatar = avatarArt;
         img.onload = () => {
           if (img.dataset.owTrackId === trackIdStr) {
             img.style.display = 'block';
             const loadedUrl = img.currentSrc || img.src;
-            if (loadedUrl && !loadedUrl.startsWith('data:')) {
+            // Never cache artist avatar as the track cover!
+            const isAvatar = Boolean(img.dataset.owAvatar && loadedUrl === img.dataset.owAvatar && realArt);
+            if (loadedUrl && !isAvatar && !loadedUrl.startsWith('data:')) {
               void captureArtworkToCache(trackObj.id, img, loadedUrl);
             }
           }
         };
         const tryExternalCover = () => {
           if (img.dataset.owExtTried === '1' || img.dataset.owTrackId !== trackIdStr) {
-            img.style.display = 'none';
+            const fb = img.dataset.owFallback || '';
+            if (fb && img.src !== fb) {
+              img.dataset.owFallback = '';
+              img.src = fb;
+            } else {
+              img.style.display = 'none';
+            }
             return;
           }
           img.dataset.owExtTried = '1';
@@ -554,7 +562,13 @@ export class BottomPlayerSync {
             if (ext && img.dataset.owTrackId === trackIdStr) {
               img.src = ext;
             } else if (img.dataset.owTrackId === trackIdStr) {
-              img.style.display = 'none';
+              const fb = img.dataset.owFallback || '';
+              if (fb && img.src !== fb) {
+                img.dataset.owFallback = '';
+                img.src = fb;
+              } else {
+                img.style.display = 'none';
+              }
             }
           });
         };
@@ -569,12 +583,6 @@ export class BottomPlayerSync {
                 img.src = retryUrl;
               }
             }, 450);
-            return;
-          }
-          const fb = img.dataset.owFallback || '';
-          if (fb && img.src !== fb) {
-            img.dataset.owFallback = '';
-            img.src = fb;
             return;
           }
           tryExternalCover();

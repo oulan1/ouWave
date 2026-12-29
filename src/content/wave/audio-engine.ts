@@ -188,17 +188,18 @@ export class WaveAudioPlayer {
 
       if (!isCurrent()) return;
 
-      // Auto-trigger dual-deck crossfade near end of track
+      // Pre-resolve & buffer next track early enough (crossfadeSeconds + 3s) so stream load finishes before end!
       const duration = this.getDeckDuration(deck);
       if (
         !deck.crossfadeRequested &&
         this.fadingOutIdx === null &&
         !deck.audio.paused &&
         this.callbacks.onRequestCrossfade &&
-        shouldTriggerCrossfade(nowT, duration, this.crossfadeSeconds)
+        this.crossfadeSeconds >= 2 &&
+        shouldTriggerCrossfade(nowT, duration, this.crossfadeSeconds + 3)
       ) {
         deck.crossfadeRequested = true;
-        this.callbacks.onRequestCrossfade(Math.max(0.5, duration - nowT));
+        this.callbacks.onRequestCrossfade(Math.max(1.5, Math.min(this.crossfadeSeconds, duration - nowT)));
       }
 
       this.emitState();
@@ -267,13 +268,19 @@ export class WaveAudioPlayer {
     }
   }
 
-  private applyDeckLevel(deck: AudioDeck, fadeLevel: number): void {
+  private applyDeckLevel(deck: AudioDeck, fadeLevel: number, immediate = false): void {
     const g = Math.max(0, Math.min(1, fadeLevel));
     const userVol = this.muted ? 0 : this.volume;
     if (deck.gainNode && this.eqEngine && deck.audioReactive) {
       deck.audio.volume = userVol;
       try {
-        deck.gainNode.gain.setTargetAtTime(g, this.eqEngine.context.currentTime, 0.015);
+        const now = this.eqEngine.context.currentTime;
+        if (immediate) {
+          deck.gainNode.gain.cancelScheduledValues(now);
+          deck.gainNode.gain.setValueAtTime(g, now);
+        } else {
+          deck.gainNode.gain.setTargetAtTime(g, now, 0.015);
+        }
       } catch {
         deck.gainNode.gain.value = g;
       }
@@ -505,26 +512,28 @@ export class WaveAudioPlayer {
       this.fadingOutIdx = null;
     }
 
+    // Pre-buffer incoming deck silently at gain=0 while outgoing keeps playing at full volume!
     const incomingIdx: 0 | 1 = outgoingIdx === 0 ? 1 : 0;
     const incoming = this.decks[incomingIdx];
-
-    // Switch active deck immediately so UI/MediaSession tracks the incoming song smoothly
-    this.activeIdx = incomingIdx;
     this.fadingOutIdx = outgoingIdx;
-    this.updateMediaMetadata(stream);
 
     await this.attachStreamToDeck(incoming, stream, true, false, 0);
+
+    // Now switch active deck & begin the TRUE full-duration equal-power fade!
+    this.activeIdx = incomingIdx;
+    this.updateMediaMetadata(stream);
     this.emitState();
 
     const startedAt = Date.now();
-    const durationMs = Math.max(150, safeFade * 1000);
+    const outEnded = outgoing.audio.ended || outgoing.audio.paused;
+    const durationMs = outEnded ? 650 : Math.max(250, safeFade * 1000);
 
     this.fadeTimer = window.setInterval(() => {
       const elapsed = Date.now() - startedAt;
       const p = Math.min(1, elapsed / durationMs);
       const { outgoing: outGain, incoming: inGain } = equalPowerGains(p);
-      this.applyDeckLevel(outgoing, outGain);
-      this.applyDeckLevel(incoming, inGain);
+      if (!outEnded) this.applyDeckLevel(outgoing, outGain, true);
+      this.applyDeckLevel(incoming, inGain, true);
 
       if (p >= 1) {
         if (this.fadeTimer !== null) {
@@ -533,7 +542,7 @@ export class WaveAudioPlayer {
         }
         this.cleanupDeck(outgoing);
         this.fadingOutIdx = null;
-        this.applyDeckLevel(incoming, 1);
+        this.applyDeckLevel(incoming, 1, true);
       }
     }, 35);
   }

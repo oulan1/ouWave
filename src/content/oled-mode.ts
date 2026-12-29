@@ -44,20 +44,38 @@ const OLED_CSS = `
   .profileHeader,
   .settingsPage,
   .settingsForm,
-  .sc-background-light,
-  .sc-background-dark,
   .mixedSelectionModule,
-  .sound,
-  .soundList__item,
-  .trackItem,
-  .playableTile,
-  .listenDetails,
-  .listenEngagement,
   .commentForm__wrapper,
   main,
   aside {
     background-color: #000000 !important;
     background-image: none;
+  }
+
+  /* Keep cards, tiles, titles, hero badges & like buttons seamless with ZERO solid black boxes */
+  .sc-background-light,
+  .sc-background-dark,
+  .sound,
+  .soundList__item,
+  .trackItem,
+  .playableTile,
+  .playableTile__description,
+  .listenDetails,
+  .listenEngagement,
+  .soundTitle__title,
+  .soundTitle__titleHeroContainer,
+  .soundTitle__usernameHeroContainer,
+  .soundTitle__tagContainer,
+  .soundTitle__secondary,
+  .fullHero__title,
+  .fullHero__username,
+  .fullListenHero__info,
+  .systemPlaylistDetails__trackCount,
+  .sc-label-private,
+  .playControls .playbackSoundBadge__like,
+  .playControls .playbackSoundBadge__follow,
+  .playControls .ouwave-badge-like {
+    background-color: transparent !important;
   }
 
   header.header,
@@ -109,13 +127,11 @@ const OLED_CSS = `
   .playControls .volume__sliderWrapper,
   .playControls .playbackSoundBadge__actions button,
   .playControls .playbackSoundBadge__actions a,
-  .playControls .playbackSoundBadge__like,
-  .playControls .playbackSoundBadge__follow,
   .playControls .playbackSoundBadge__showQueue,
-  .playControls button:where(:not(.playControl):not([class*='ouwave-'])),
-  .playControls__elements button:where(:not(.playControl):not([class*='ouwave-'])),
-  .playControls .sc-button:where(:not(.playControl):not([class*='ouwave-'])),
-  .playControls .sc-button-icon:where(:not(.playControl):not([class*='ouwave-'])) {
+  .playControls button:where(:not(.playControl):not(.playbackSoundBadge__like):not(.ouwave-badge-like):not([class*='ouwave-'])),
+  .playControls__elements button:where(:not(.playControl):not(.playbackSoundBadge__like):not(.ouwave-badge-like):not([class*='ouwave-'])),
+  .playControls .sc-button:where(:not(.playControl):not(.playbackSoundBadge__like):not(.ouwave-badge-like):not([class*='ouwave-'])),
+  .playControls .sc-button-icon:where(:not(.playControl):not(.playbackSoundBadge__like):not(.ouwave-badge-like):not([class*='ouwave-'])) {
     background-color: #000000 !important;
     border-color: transparent !important;
     box-shadow: none !important;

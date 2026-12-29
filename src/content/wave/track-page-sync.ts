@@ -399,6 +399,9 @@ export class TrackPageSync {
       likeBtn.classList.toggle('sc-button-selected', params.liked);
     }
 
+    // Retry/heal broken empty track cover box inside webiIframe or classic track page
+    this.healTrackPageArtwork(doc, params.track);
+
     const timeEl = this.findElapsedTimeEl(doc, hero);
     if (timeEl) {
       if (this.syncedTimeEl !== timeEl) {
@@ -639,6 +642,34 @@ export class TrackPageSync {
       const anchor = this.bottomLyricsBtn?.nextSibling ?? bar.querySelector('.playControls__soundBadge')?.nextSibling;
       if (anchor) bar.insertBefore(this.bottomPipBtn, anchor);
       else bar.appendChild(this.bottomPipBtn);
+    }
+  }
+
+  private healTrackPageArtwork(doc: Document, track: ScTrack): void {
+    const fallbackUrl = track.artwork_url || '';
+    if (!fallbackUrl) return;
+    const imgs = doc.querySelectorAll<HTMLImageElement>(
+      'section[aria-label="Track header"] img, .fullListenHero__artwork img, .listenArtworkWrapper img',
+    );
+    for (const img of imgs) {
+      const rect = img.getBoundingClientRect();
+      if (rect.width < 80 || rect.height < 80) continue;
+      if (img.dataset.owArtRetryBound !== '1') {
+        img.dataset.owArtRetryBound = '1';
+        img.addEventListener('error', () => {
+          if (img.dataset.owArtHealed === '1') return;
+          img.dataset.owArtHealed = '1';
+          const orig = img.getAttribute('src') || fallbackUrl;
+          window.setTimeout(() => {
+            if (!img.isConnected) return;
+            img.src = orig === fallbackUrl ? fallbackUrl : fallbackUrl;
+          }, 480);
+        });
+      }
+      if (img.complete && img.naturalWidth === 0 && img.dataset.owArtHealed !== '1') {
+        img.dataset.owArtHealed = '1';
+        img.src = fallbackUrl;
+      }
     }
   }
 
