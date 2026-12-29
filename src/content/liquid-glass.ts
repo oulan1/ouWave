@@ -306,7 +306,16 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
     body .playControls,
     body .playControls__inner,
     body .playControls__elements,
-    body .playControls__soundBadge {
+    body .playControls__soundBadge,
+    body .playControls .playControls__shuffle,
+    body .playControls .playControls__repeat,
+    body .playControls .playControls__volume,
+    body .playControls .playControls__queue,
+    body .playControls .playControls__castControl,
+    body .playControls .playControls__control,
+    body .playControls .playControls__timeline,
+    body .playControls .volume,
+    body .playControls .volume__iconWrapper {
       background: transparent !important;
       backdrop-filter: none !important;
       -webkit-backdrop-filter: none !important;
@@ -424,12 +433,12 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
     }
 
     /* Crisp circular glass buttons inside the bottom player bar */
-    body .playControls .skipControl,
-    body .playControls .shuffleControl,
-    body .playControls .repeatControl,
-    body .playControls .playbackSoundBadge__actions button,
-    body .playControls .playbackSoundBadge__showQueue,
-    body .playControls .volume__button {
+    html body .playControls .skipControl,
+    html body .playControls .shuffleControl,
+    html body .playControls .repeatControl,
+    html body .playControls .playbackSoundBadge__actions button,
+    html body .playControls .playbackSoundBadge__showQueue,
+    html body .playControls .volume__button {
       width: 30px !important;
       min-width: 30px !important;
       max-width: 30px !important;
@@ -491,12 +500,12 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
 
     body .sc-button:not(.sc-button-cta):not(.playControl):not(.sc-button-nostyle):not([class*='ouwave-']):hover,
     body .sc-button-secondary:not([class*='ouwave-']):hover,
-    body .playControls .skipControl:hover,
-    body .playControls .shuffleControl:hover,
-    body .playControls .repeatControl:hover,
-    body .playControls .playbackSoundBadge__actions button:hover,
-    body .playControls .playbackSoundBadge__showQueue:hover,
-    body .playControls .volume__button:hover {
+    html body .playControls .skipControl:hover,
+    html body .playControls .shuffleControl:hover,
+    html body .playControls .repeatControl:hover,
+    html body .playControls .playbackSoundBadge__actions button:hover,
+    html body .playControls .playbackSoundBadge__showQueue:hover,
+    html body .playControls .volume__button:hover {
       box-shadow: ${btnShadowHover} !important;
       filter: brightness(1.12) !important;
       transform: translateY(-1px) !important;
