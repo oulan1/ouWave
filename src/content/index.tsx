@@ -1298,6 +1298,9 @@ class OuWaveContentApp {
   }
 
   private async handleTrackFinished(): Promise<void> {
+    if (this.crossfadeInProgress || this.player?.isCrossfading()) {
+      return;
+    }
     if (this.currentTrack) {
       const st = this.player?.getListenedStats();
       const dur = st?.durationSeconds || this.currentTrack.duration / 1000 || 180;
@@ -1357,66 +1360,70 @@ class OuWaveContentApp {
     // Mutual pause native SC player
     this.postToMain({ type: 'PAUSE_NATIVE' });
 
-    this.currentTrack = stream.track;
-    this.currentStream = stream;
-    this.waveOwnsBottomBar = true;
-    this.rewardedSeekOrReplay = false;
-    this.loading = true;
+    const commitUiState = async () => {
+      this.currentTrack = stream.track;
+      this.currentStream = stream;
+      this.waveOwnsBottomBar = true;
+      this.rewardedSeekOrReplay = false;
+      this.loading = false;
 
-    // Immediately record the started track into local session history (dedup within 60s)
-    if (pushToHistory) {
-      const top = this.sessionHistoryList[0];
-      const now = Date.now();
-      if (!top || top.trackId !== stream.track.id || now - top.playedAt > 60_000) {
-        const histItem: SessionHistoryItem = {
-          trackId: stream.track.id,
-          title: stream.track.title,
-          artist: stream.track.user?.username ?? '',
-          artistId: stream.track.user_id,
-          artworkUrl: stream.track.artwork_url || stream.track.user?.avatar_url || '',
-          permalinkUrl: stream.track.permalink_url,
-          artistUrl: stream.track.user?.permalink_url ?? '',
-          duration: stream.track.duration,
-          playedAt: now,
-          genre: normalizeGenre(stream.track.genre, stream.track.tag_list),
-        };
-        const evictedIds = await pushSessionHistory(histItem);
-        if (evictedIds.length > 0) {
-          notifyArtworkEvicted(evictedIds);
+      if (pushToHistory) {
+        const top = this.sessionHistoryList[0];
+        const now = Date.now();
+        if (!top || top.trackId !== stream.track.id || now - top.playedAt > 60_000) {
+          const histItem: SessionHistoryItem = {
+            trackId: stream.track.id,
+            title: stream.track.title,
+            artist: stream.track.user?.username ?? '',
+            artistId: stream.track.user_id,
+            artworkUrl: stream.track.artwork_url || '',
+            permalinkUrl: stream.track.permalink_url,
+            artistUrl: stream.track.user?.permalink_url ?? '',
+            duration: stream.track.duration,
+            playedAt: now,
+            genre: normalizeGenre(stream.track.genre, stream.track.tag_list),
+          };
+          const evictedIds = await pushSessionHistory(histItem);
+          if (evictedIds.length > 0) {
+            notifyArtworkEvicted(evictedIds);
+          }
+          this.sessionHistoryList = [histItem, ...this.sessionHistoryList].slice(0, 200);
+          this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassConfig.intensity > 0);
         }
-        this.sessionHistoryList = [histItem, ...this.sessionHistoryList].slice(0, 200);
-        this.historyTab.sync(this.sessionHistoryList, this.theme, this.siteFontFamily, this.oledEnabled, this.liquidGlassConfig.intensity > 0);
       }
-    }
 
-    const hist = await getTrackHistoryRecord(stream.track.id);
-    this.currentLiked = Boolean(hist?.liked);
-    this.recentPlayed.push({
-      artistId: stream.track.user_id,
-      genre: normalizeGenre(stream.track.genre),
-      trackId: stream.track.id,
-    });
-    if (this.recentPlayed.length > 20) this.recentPlayed.shift();
+      const hist = await getTrackHistoryRecord(stream.track.id);
+      this.currentLiked = Boolean(hist?.liked);
+      this.recentPlayed.push({
+        artistId: stream.track.user_id,
+        genre: normalizeGenre(stream.track.genre),
+        trackId: stream.track.id,
+      });
+      if (this.recentPlayed.length > 20) this.recentPlayed.shift();
 
-    this.renderWave();
-    void this.loadWaveLyrics(stream.track);
-    void extractArtworkPalette(
-      stream.track.artwork_url ||
-        getMemoryCachedArtwork(stream.track.id)?.dataUrl ||
-        stream.track.user?.avatar_url ||
-        '',
-    ).then((pal) => {
-      if (this.currentTrack?.id === stream.track.id) {
-        this.currentPalette = pal;
-        this.syncAutoAtmosphere();
-        this.applyEffectiveAccent();
-        this.renderWave();
-      }
-    });
+      this.renderWave();
+      void this.loadWaveLyrics(stream.track);
+      void extractArtworkPalette(
+        stream.track.artwork_url ||
+          getMemoryCachedArtwork(stream.track.id)?.dataUrl ||
+          stream.track.user?.avatar_url ||
+          '',
+      ).then((pal) => {
+        if (this.currentTrack?.id === stream.track.id) {
+          this.currentPalette = pal;
+          this.syncAutoAtmosphere();
+          this.applyEffectiveAccent();
+          this.renderWave();
+        }
+      });
+    };
 
     if (fadeSeconds > 0.1 && !player.audio.paused) {
-      await player.crossfadeToStream(stream, fadeSeconds);
+      await player.crossfadeToStream(stream, fadeSeconds, () => {
+        void commitUiState();
+      });
     } else {
+      await commitUiState();
       await player.loadStream(stream, true);
     }
   }

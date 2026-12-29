@@ -32,6 +32,22 @@ export function equalPowerGains(progress: number): { outgoing: number; incoming:
   };
 }
 
+/** Precomputes smooth equal-power curves for Web Audio `setValueCurveAtTime`. */
+export function equalPowerCurve(steps = 32): {
+  outgoing: Float32Array<ArrayBuffer>;
+  incoming: Float32Array<ArrayBuffer>;
+} {
+  const count = Math.max(2, steps);
+  const outgoing = new Float32Array(count);
+  const incoming = new Float32Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const g = equalPowerGains(i / (count - 1));
+    outgoing[i] = g.outgoing;
+    incoming[i] = g.incoming;
+  }
+  return { outgoing, incoming };
+}
+
 export function shouldTriggerCrossfade(
   currentTime: number,
   duration: number,
@@ -62,6 +78,7 @@ export class WaveAudioPlayer {
   private activeIdx: 0 | 1 = 0;
   private fadingOutIdx: 0 | 1 | null = null;
   private fadeTimer: number | null = null;
+  private fadeSeq = 0;
   private crossfadeSeconds = 0;
 
   private eqEngine: EqualizerAudioEngine | null = null;
@@ -128,6 +145,10 @@ export class WaveAudioPlayer {
     return this.crossfadeSeconds;
   }
 
+  isCrossfading(): boolean {
+    return this.fadingOutIdx !== null;
+  }
+
   private getDeckDuration(deck: AudioDeck): number {
     return Number.isFinite(deck.audio.duration) && deck.audio.duration > 0
       ? deck.audio.duration
@@ -188,7 +209,7 @@ export class WaveAudioPlayer {
 
       if (!isCurrent()) return;
 
-      // Pre-resolve & buffer next track early enough (crossfadeSeconds + 3s) so stream load finishes before end!
+      // Pre-buffer next track early (crossfadeSeconds + 4s) so the fade starts cleanly at EXACTLY crossfadeSeconds left!
       const duration = this.getDeckDuration(deck);
       if (
         !deck.crossfadeRequested &&
@@ -196,10 +217,10 @@ export class WaveAudioPlayer {
         !deck.audio.paused &&
         this.callbacks.onRequestCrossfade &&
         this.crossfadeSeconds >= 2 &&
-        shouldTriggerCrossfade(nowT, duration, this.crossfadeSeconds + 3)
+        shouldTriggerCrossfade(nowT, duration, this.crossfadeSeconds + 4)
       ) {
         deck.crossfadeRequested = true;
-        this.callbacks.onRequestCrossfade(Math.max(1.5, Math.min(this.crossfadeSeconds, duration - nowT)));
+        this.callbacks.onRequestCrossfade(this.crossfadeSeconds);
       }
 
       this.emitState();
@@ -309,6 +330,7 @@ export class WaveAudioPlayer {
   }
 
   private cancelCrossfade(): void {
+    this.fadeSeq += 1;
     if (this.fadeTimer !== null) {
       clearInterval(this.fadeTimer);
       this.fadeTimer = null;
@@ -317,7 +339,7 @@ export class WaveAudioPlayer {
       this.cleanupDeck(this.decks[this.fadingOutIdx]);
       this.fadingOutIdx = null;
     }
-    this.applyDeckLevel(this.activeDeck, 1);
+    this.applyDeckLevel(this.activeDeck, 1, true);
   }
 
   updateEqSettings(settings: EqualizerSettings): void {
@@ -489,20 +511,77 @@ export class WaveAudioPlayer {
     this.emitState();
   }
 
+  private waitForDeckReady(deck: AudioDeck, seq: number, timeoutMs = 4500): Promise<void> {
+    if (deck.audio.readyState >= 2) return Promise.resolve();
+    return new Promise((resolve) => {
+      const started = Date.now();
+      const poll = window.setInterval(() => {
+        if (seq !== this.fadeSeq || deck.audio.readyState >= 2 || Date.now() - started >= timeoutMs) {
+          clearInterval(poll);
+          resolve();
+        }
+      }, 60);
+    });
+  }
+
+  private waitForOutgoingWindow(outgoing: AudioDeck, fadeSec: number, seq: number): Promise<void> {
+    if (fadeSec < 1.5) return Promise.resolve();
+    return new Promise((resolve) => {
+      const poll = window.setInterval(() => {
+        if (seq !== this.fadeSeq || outgoing.audio.paused || outgoing.audio.ended) {
+          clearInterval(poll);
+          resolve();
+          return;
+        }
+        const dur = this.getDeckDuration(outgoing);
+        if (!Number.isFinite(dur) || dur <= 0 || dur - outgoing.audio.currentTime <= fadeSec + 0.1) {
+          clearInterval(poll);
+          resolve();
+        }
+      }, 75);
+    });
+  }
+
+  private waitForDeckPlaying(deck: AudioDeck, seq: number, timeoutMs = 350): Promise<void> {
+    if (!deck.audio.paused && deck.audio.currentTime > 0.005) return Promise.resolve();
+    return new Promise((resolve) => {
+      const started = Date.now();
+      const poll = window.setInterval(() => {
+        if (
+          seq !== this.fadeSeq ||
+          (!deck.audio.paused && deck.audio.currentTime > 0.005) ||
+          Date.now() - started >= timeoutMs
+        ) {
+          clearInterval(poll);
+          resolve();
+        }
+      }, 25);
+    });
+  }
+
   /**
-   * Seamless equal-power dual-deck crossfade (uses setInterval so fades run even in background tabs).
+   * Studio-grade equal-power dual-deck crossfade:
+   * 1. Pre-buffers incoming deck silently while outgoing plays uninterrupted at 1.0
+   * 2. Waits until outgoing enters the exact [duration - fadeSeconds] window
+   * 3. Starts incoming at gain=0 and ramps both decks with a 32-point cos/sin Web Audio curve
+   *    (+ setInterval fallback for non-reactive CORS-fallback decks).
    */
-  async crossfadeToStream(stream: ResolvedTrackStream, fadeSeconds: number): Promise<void> {
+  async crossfadeToStream(
+    stream: ResolvedTrackStream,
+    fadeSeconds: number,
+    onFadeStart?: () => void,
+  ): Promise<void> {
     const safeFade = Math.max(0, Math.min(8, fadeSeconds));
     const outgoingIdx = this.activeIdx;
     const outgoing = this.decks[outgoingIdx];
 
     if (safeFade < 0.1 || outgoing.audio.paused || !outgoing.stream) {
+      onFadeStart?.();
       await this.loadStream(stream, true);
       return;
     }
 
-    // Stop any prior lingering fade before starting a new one
+    const seq = ++this.fadeSeq;
     if (this.fadeTimer !== null) {
       clearInterval(this.fadeTimer);
       this.fadeTimer = null;
@@ -512,35 +591,101 @@ export class WaveAudioPlayer {
       this.fadingOutIdx = null;
     }
 
-    // Pre-buffer incoming deck silently at gain=0 while outgoing keeps playing at full volume!
     const incomingIdx: 0 | 1 = outgoingIdx === 0 ? 1 : 0;
     const incoming = this.decks[incomingIdx];
-    this.fadingOutIdx = outgoingIdx;
 
-    await this.attachStreamToDeck(incoming, stream, true, false, 0);
+    // 1. Pre-buffer incoming deck silently (paused, gain=0) while outgoing keeps playing at 1.0
+    await this.attachStreamToDeck(incoming, stream, false, false, 0);
+    await this.waitForDeckReady(incoming, seq, 4500);
+    if (seq !== this.fadeSeq) return;
 
-    // Now switch active deck & begin the TRUE full-duration equal-power fade!
+    // 2. For auto-crossfade, wait until outgoing actually reaches the final `safeFade` seconds
+    await this.waitForOutgoingWindow(outgoing, safeFade, seq);
+    if (seq !== this.fadeSeq) return;
+
+    // 3. Start incoming silently and verify audio frames are actually advancing before fading
+    this.applyDeckLevel(incoming, 0, true);
+    if (this.eqEngine) {
+      await this.eqEngine.resume();
+    }
+    try {
+      incoming.audio.currentTime = 0;
+    } catch {
+      // Ignore if seekable not ready
+    }
+    try {
+      await incoming.audio.play();
+    } catch {
+      // Fall through cleanly
+    }
+    await this.waitForDeckPlaying(incoming, seq, 350);
+    if (seq !== this.fadeSeq) return;
+
+    // 4. Switch active deck, notify UI, and run equal-power fade!
+    const outEnded = outgoing.audio.ended || outgoing.audio.paused;
+    const outRemaining = outEnded
+      ? 0
+      : Math.max(0.5, this.getDeckDuration(outgoing) - outgoing.audio.currentTime);
+    const actualFadeSec = outEnded ? 0.65 : Math.min(safeFade, Math.max(0.8, outRemaining));
+
     this.activeIdx = incomingIdx;
+    this.fadingOutIdx = outEnded ? null : outgoingIdx;
+    onFadeStart?.();
     this.updateMediaMetadata(stream);
     this.emitState();
 
+    // Schedule sample-accurate Web Audio curves on audio thread when decks are attached
+    const { outgoing: outCurve, incoming: inCurve } = equalPowerCurve(32);
+    if (this.eqEngine) {
+      const now = this.eqEngine.context.currentTime;
+      if (!outEnded && outgoing.gainNode && outgoing.audioReactive) {
+        try {
+          outgoing.gainNode.gain.cancelScheduledValues(now);
+          outgoing.gainNode.gain.setValueCurveAtTime(outCurve, now, actualFadeSec);
+        } catch {
+          // JS interval fallback handles it below
+        }
+      }
+      if (incoming.gainNode && incoming.audioReactive) {
+        try {
+          incoming.gainNode.gain.cancelScheduledValues(now);
+          incoming.gainNode.gain.setValueCurveAtTime(inCurve, now, actualFadeSec);
+        } catch {
+          // JS interval fallback handles it below
+        }
+      }
+    }
+
     const startedAt = Date.now();
-    const outEnded = outgoing.audio.ended || outgoing.audio.paused;
-    const durationMs = outEnded ? 650 : Math.max(250, safeFade * 1000);
+    const durationMs = Math.max(250, actualFadeSec * 1000);
 
     this.fadeTimer = window.setInterval(() => {
+      if (seq !== this.fadeSeq) {
+        if (this.fadeTimer !== null) {
+          clearInterval(this.fadeTimer);
+          this.fadeTimer = null;
+        }
+        return;
+      }
       const elapsed = Date.now() - startedAt;
       const p = Math.min(1, elapsed / durationMs);
       const { outgoing: outGain, incoming: inGain } = equalPowerGains(p);
-      if (!outEnded) this.applyDeckLevel(outgoing, outGain, true);
-      this.applyDeckLevel(incoming, inGain, true);
+      // Drive non-reactive (CORS-fallback) decks smoothly via audio.volume
+      if (!outEnded && !outgoing.audioReactive) {
+        outgoing.audio.volume = (this.muted ? 0 : this.volume) * outGain;
+      }
+      if (!incoming.audioReactive) {
+        incoming.audio.volume = (this.muted ? 0 : this.volume) * inGain;
+      }
 
       if (p >= 1) {
         if (this.fadeTimer !== null) {
           clearInterval(this.fadeTimer);
           this.fadeTimer = null;
         }
-        this.cleanupDeck(outgoing);
+        if (!outEnded) {
+          this.cleanupDeck(outgoing);
+        }
         this.fadingOutIdx = null;
         this.applyDeckLevel(incoming, 1, true);
       }

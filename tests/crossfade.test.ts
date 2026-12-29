@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { equalPowerGains, shouldTriggerCrossfade } from '../src/content/wave/audio-engine';
+import {
+  equalPowerCurve,
+  equalPowerGains,
+  shouldTriggerCrossfade,
+} from '../src/content/wave/audio-engine';
 import { sanitizeCrossfadeSeconds } from '../src/shared/storage';
 
 describe('crossfade engine math', () => {
@@ -14,6 +18,14 @@ describe('crossfade engine math', () => {
     const end = equalPowerGains(1);
     expect(end.outgoing).toBeCloseTo(0, 5);
     expect(end.incoming).toBeCloseTo(1, 5);
+
+    const curve = equalPowerCurve(32);
+    expect(curve.outgoing.length).toBe(32);
+    expect(curve.incoming.length).toBe(32);
+    expect(curve.outgoing[0]).toBeCloseTo(1, 5);
+    expect(curve.incoming[0]).toBeCloseTo(0, 5);
+    expect(curve.outgoing[31]).toBeCloseTo(0, 5);
+    expect(curve.incoming[31]).toBeCloseTo(1, 5);
   });
 
   it('sanitizes crossfade duration cleanly to 0 or 2..8s', () => {
