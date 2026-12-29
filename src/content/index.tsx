@@ -80,13 +80,17 @@ import {
   sanitizeCustomBgConfig,
   sanitizeLiquidGlassConfig,
   setAccentColor,
+  setAdBlockEnabled,
   setAutoAtmosphereEnabled,
   setCrossfadeSeconds,
   setCustomBgConfig,
   setEqualizerSettings,
   setLiquidGlassConfig,
+  setLocalizerEnabled,
   setOledEnabled,
+  setRamOptimizationEnabled,
   setSnowEnabled,
+  setTasteOnlyMode,
 } from '../shared/storage';
 import { DEFAULT_EQ_SETTINGS } from '../shared/eq-presets';
 import {
@@ -170,6 +174,12 @@ function detectSiteFontFamily(): string {
 class OuWaveContentApp {
   private theme: SiteTheme = 'dark';
   private eqSettings: EqualizerSettings = DEFAULT_EQ_SETTINGS;
+  private localizerEnabled = true;
+  private adBlockEnabled = true;
+  private ramOptimizationEnabled = true;
+  private memStats: MemoryStats | null = null;
+  private trimStatus: string | null = null;
+  private trimStatusTimer: number | null = null;
   private tasteOnlyMode = true;
   private snowEnabled = false;
   private oledEnabled = false;
@@ -426,6 +436,9 @@ class OuWaveContentApp {
     // Load initial persisted settings
     const stored = await getStorageValues();
     this.eqSettings = stored.equalizer;
+    this.localizerEnabled = stored.localizerEnabled;
+    this.adBlockEnabled = stored.adBlockEnabled;
+    this.ramOptimizationEnabled = stored.ramOptimizationEnabled;
     this.tasteOnlyMode = stored.tasteOnlyMode;
     this.snowEnabled = stored.snowEnabled;
     this.oledEnabled = stored.oledEnabled;
@@ -480,17 +493,27 @@ class OuWaveContentApp {
     // Listen to storage changes (live sync from popup or other tabs)
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local') return;
+      if (changes[STORAGE_KEYS.localizerEnabled]) {
+        this.localizerEnabled = Boolean(changes[STORAGE_KEYS.localizerEnabled].newValue);
+        this.renderEq();
+      }
       if (changes[STORAGE_KEYS.ramOptimizationEnabled]) {
         const enabled = Boolean(changes[STORAGE_KEYS.ramOptimizationEnabled].newValue);
+        this.ramOptimizationEnabled = enabled;
         this.domOptimizer.setEnabled(enabled);
         this.postToMain({ type: 'SET_RAM_OPT', enabled });
+        this.renderEq();
       }
       if (changes[STORAGE_KEYS.adBlockEnabled]) {
-        this.adBlocker.setEnabled(Boolean(changes[STORAGE_KEYS.adBlockEnabled].newValue));
+        const enabled = Boolean(changes[STORAGE_KEYS.adBlockEnabled].newValue);
+        this.adBlockEnabled = enabled;
+        this.adBlocker.setEnabled(enabled);
+        this.renderEq();
       }
       if (changes[STORAGE_KEYS.tasteOnlyMode]) {
         this.tasteOnlyMode = Boolean(changes[STORAGE_KEYS.tasteOnlyMode].newValue);
         this.renderWave();
+        this.renderEq();
       }
       if (changes[STORAGE_KEYS.snowEnabled]) {
         this.snowEnabled = Boolean(changes[STORAGE_KEYS.snowEnabled].newValue);
@@ -2357,6 +2380,12 @@ class OuWaveContentApp {
         bgConfig={this.bgConfig}
         bgPreviewUrl={this.bgMediaUrl}
         bgIsVideo={this.bgIsVideo}
+        localizerEnabled={this.localizerEnabled}
+        tasteOnlyMode={this.tasteOnlyMode}
+        adBlockEnabled={this.adBlockEnabled}
+        ramOptimizationEnabled={this.ramOptimizationEnabled}
+        memStats={this.memStats}
+        trimStatus={this.trimStatus}
         onChange={(next) => void this.handleEqChange(next)}
         onToggleOled={(enabled) => {
           this.oledEnabled = enabled;
@@ -2439,9 +2468,66 @@ class OuWaveContentApp {
           this.applyStoredWallpaper(null);
           void clearCustomWallpaper().then(() => setCustomBgConfig(this.bgConfig));
         }}
+        onToggleLocalizer={(enabled) => {
+          this.localizerEnabled = enabled;
+          this.renderEq();
+          void setLocalizerEnabled(enabled);
+        }}
+        onToggleTasteOnly={(enabled) => {
+          this.tasteOnlyMode = enabled;
+          this.renderWave();
+          this.renderEq();
+          void setTasteOnlyMode(enabled);
+        }}
+        onToggleAdBlock={(enabled) => {
+          this.adBlockEnabled = enabled;
+          this.adBlocker.setEnabled(enabled);
+          this.renderEq();
+          void setAdBlockEnabled(enabled);
+        }}
+        onToggleRamOpt={(enabled) => {
+          this.ramOptimizationEnabled = enabled;
+          this.domOptimizer.setEnabled(enabled);
+          this.postToMain({ type: 'SET_RAM_OPT', enabled });
+          this.renderEq();
+          void setRamOptimizationEnabled(enabled);
+        }}
+        onRefreshMemory={() => {
+          void this.refreshSettingsMemory();
+        }}
+        onTrimNow={() => {
+          void this.trimSettingsMemoryNow();
+        }}
       />,
       this.eqMountRoot,
     );
+  }
+
+  private async refreshSettingsMemory(): Promise<void> {
+    const stats = (await this.handleRuntimeMessage({ type: 'GET_SC_STATS' })) as MemoryStats;
+    this.memStats = stats;
+    this.renderEq();
+  }
+
+  private async trimSettingsMemoryNow(): Promise<void> {
+    this.trimStatus = 'Чищу…';
+    this.renderEq();
+    const res = (await this.handleRuntimeMessage({ type: 'TRIM_SC_NOW' })) as {
+      ok?: boolean;
+      trimmedBuffers?: number;
+      detachedCleaned?: number;
+    };
+    await this.refreshSettingsMemory();
+    this.trimStatus =
+      res.trimmedBuffers && res.trimmedBuffers > 0
+        ? `Очищено буферов: ${res.trimmedBuffers}`
+        : 'Память проверена';
+    this.renderEq();
+    if (this.trimStatusTimer !== null) clearTimeout(this.trimStatusTimer);
+    this.trimStatusTimer = window.setTimeout(() => {
+      this.trimStatus = null;
+      this.renderEq();
+    }, 2800);
   }
 }
 

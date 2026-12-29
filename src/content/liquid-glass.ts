@@ -305,7 +305,6 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
     body .header__inner,
     body .playControls,
     body .playControls__inner,
-    body .playControls__elements,
     body .playControls__soundBadge,
     body .playControls .playControls__shuffle,
     body .playControls .playControls__repeat,
@@ -316,6 +315,16 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
     body .playControls .playControls__timeline,
     body .playControls .volume,
     body .playControls .volume__iconWrapper {
+      background: transparent !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      box-shadow: none !important;
+      border: none !important;
+    }
+
+    body .playControls__elements {
+      display: flex !important;
+      align-items: center !important;
       background: transparent !important;
       backdrop-filter: none !important;
       -webkit-backdrop-filter: none !important;
@@ -438,7 +447,8 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
     html body .playControls .repeatControl,
     html body .playControls .playbackSoundBadge__actions button,
     html body .playControls .playbackSoundBadge__showQueue,
-    html body .playControls .volume__button {
+    html body .playControls .volume__button,
+    html body .playControls button.ouwave-lyrics-circle.bottom {
       width: 30px !important;
       min-width: 30px !important;
       max-width: 30px !important;
@@ -446,7 +456,9 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
       min-height: 30px !important;
       max-height: 30px !important;
       padding: 0 !important;
-      margin: 0 3px !important;
+      margin: 0 4px !important;
+      left: 0 !important;
+      right: 0 !important;
       align-self: center !important;
       display: inline-flex !important;
       align-items: center !important;
@@ -462,7 +474,26 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
       border-radius: 9999px !important;
       overflow: hidden !important;
       box-sizing: border-box !important;
-      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, filter 0.14s ease !important;
+      color: var(--ow-user-accent, #ff5500) !important;
+      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, filter 0.35s ease, color 0.35s ease, background 0.35s ease, border-color 0.35s ease !important;
+    }
+
+    html body button.ouwave-lyrics-circle.floating {
+      height: 38px !important;
+      min-height: 38px !important;
+      padding: 0 16px !important;
+      background: ${btnGlassBg} !important;
+      border: ${borderCss} !important;
+      box-shadow: ${btnShadow} !important;
+      backdrop-filter: ${backdropBtn} !important;
+      -webkit-backdrop-filter: ${backdropBtn} !important;
+      color: #ffffff !important;
+      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, filter 0.35s ease, color 0.35s ease !important;
+    }
+
+    html body .playControls .skipControl__previous,
+    html body .playControls .skipControl__next {
+      margin: 0 4px !important;
     }
 
     body .playControls .skipControl::before,
@@ -505,7 +536,9 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
     html body .playControls .repeatControl:hover,
     html body .playControls .playbackSoundBadge__actions button:hover,
     html body .playControls .playbackSoundBadge__showQueue:hover,
-    html body .playControls .volume__button:hover {
+    html body .playControls .volume__button:hover,
+    html body .playControls button.ouwave-lyrics-circle.bottom:hover,
+    html body button.ouwave-lyrics-circle.floating:hover {
       box-shadow: ${btnShadowHover} !important;
       filter: brightness(1.12) !important;
       transform: translateY(-1px) !important;
@@ -514,7 +547,8 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
     body .sc-button:not(.sc-button-cta):not(.playControl):not(.sc-button-nostyle):not([class*='ouwave-']):active,
     body .playControls .skipControl:active,
     body .playControls .shuffleControl:active,
-    body .playControls .repeatControl:active {
+    body .playControls .repeatControl:active,
+    html body .playControls button.ouwave-lyrics-circle.bottom:active {
       transform: scale(0.95) !important;
       filter: brightness(0.96) !important;
     }
@@ -528,8 +562,101 @@ function buildPageGlassCss(params: LiquidGlassParams, theme: SiteTheme, oled: bo
       -webkit-backdrop-filter: ${backdropBtn} !important;
     }
 
-    body .playControls .playControl {
+    /* Centered symmetrical glass Play button (white icon by default on dark backdrop) */
+    html body .playControls .playControl {
+      width: 36px !important;
+      min-width: 36px !important;
+      max-width: 36px !important;
+      height: 36px !important;
+      min-height: 36px !important;
+      max-height: 36px !important;
+      padding: 0 !important;
+      margin: 0 6px !important;
+      left: 0 !important;
+      right: 0 !important;
+      align-self: center !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      flex: 0 0 36px !important;
+      border-radius: 9999px !important;
+      background: ${btnGlassBg} !important;
+      border: ${borderCss} !important;
       box-shadow: inset 0 2px 3px rgba(255, 255, 255, ${(0.3 + topSpec * 0.6).toFixed(3)}), inset 0 -3px 6px rgba(0, 0, 0, 0.18), 0 6px 18px rgba(0, 0, 0, ${(params.shadowAlpha * 1.1).toFixed(3)}) !important;
+      backdrop-filter: ${backdropBtn} !important;
+      -webkit-backdrop-filter: ${backdropBtn} !important;
+      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, filter 0.35s ease, background 0.35s ease, border-color 0.35s ease !important;
+    }
+    html body .playControls .playControl:hover {
+      box-shadow: ${btnShadowHover} !important;
+      filter: brightness(1.12) !important;
+      transform: translateY(-1px) !important;
+    }
+    html body .playControls .playControl:active {
+      transform: scale(0.95) !important;
+    }
+
+    /* Smooth adaptive white ↔ black icon transition based on real backdrop luminance */
+    html body .playControls .playControl::before,
+    html body .playControls .playControl::after,
+    html body .playControls .playControl svg,
+    html body .playControls .skipControl::before,
+    html body .playControls .skipControl svg,
+    html body .playControls .shuffleControl::before,
+    html body .playControls .shuffleControl svg,
+    html body .playControls .repeatControl::before,
+    html body .playControls .repeatControl svg,
+    html body .playControls .volume__button::before,
+    html body .playControls .volume__button svg,
+    html body .playControls .playbackSoundBadge__showQueue::before,
+    html body .playControls .playbackSoundBadge__showQueue svg,
+    html body .playControls button.ouwave-lyrics-circle.bottom svg {
+      transition: filter 0.35s ease, color 0.35s ease, fill 0.35s ease, stroke 0.35s ease !important;
+    }
+
+    /* Default (dark backdrop): Play icon is crisp WHITE */
+    html body .playControls .playControl:not([data-ow-icon-tone='light'])::before,
+    html body .playControls .playControl:not([data-ow-icon-tone='light'])::after,
+    html body .playControls .playControl:not([data-ow-icon-tone='light']) svg {
+      filter: brightness(0) invert(1) !important;
+    }
+    html body .playControls .skipControl:not([data-ow-icon-tone='light'])::before,
+    html body .playControls .skipControl:not([data-ow-icon-tone='light']) svg,
+    html body .playControls .volume__button:not([data-ow-icon-tone='light'])::before,
+    html body .playControls .volume__button:not([data-ow-icon-tone='light']) svg,
+    html body .playControls .playbackSoundBadge__showQueue:not([data-ow-icon-tone='light'])::before,
+    html body .playControls .playbackSoundBadge__showQueue:not([data-ow-icon-tone='light']) svg,
+    html body .playControls .shuffleControl:not(.m-shuffling):not(.sc-button-selected):not([data-ow-icon-tone='light'])::before,
+    html body .playControls .shuffleControl:not(.m-shuffling):not(.sc-button-selected):not([data-ow-icon-tone='light']) svg,
+    html body .playControls .repeatControl:not(.m-one):not(.m-all):not(.sc-button-selected):not([data-ow-icon-tone='light'])::before,
+    html body .playControls .repeatControl:not(.m-one):not(.m-all):not(.sc-button-selected):not([data-ow-icon-tone='light']) svg {
+      filter: brightness(0) invert(1) !important;
+    }
+
+    /* Light backdrop behind button: smooth fade to crisp BLACK ink */
+    html body .playControls [data-ow-icon-tone='light']:not(.ouwave-lyrics-circle) {
+      background: rgba(255, 255, 255, 0.34) !important;
+      border-color: rgba(0, 0, 0, 0.16) !important;
+    }
+    html body .playControls .playControl[data-ow-icon-tone='light']::before,
+    html body .playControls .playControl[data-ow-icon-tone='light']::after,
+    html body .playControls .playControl[data-ow-icon-tone='light'] svg,
+    html body .playControls .skipControl[data-ow-icon-tone='light']::before,
+    html body .playControls .skipControl[data-ow-icon-tone='light'] svg,
+    html body .playControls .volume__button[data-ow-icon-tone='light']::before,
+    html body .playControls .volume__button[data-ow-icon-tone='light'] svg,
+    html body .playControls .playbackSoundBadge__showQueue[data-ow-icon-tone='light']::before,
+    html body .playControls .playbackSoundBadge__showQueue[data-ow-icon-tone='light'] svg,
+    html body .playControls .shuffleControl[data-ow-icon-tone='light']:not(.m-shuffling):not(.sc-button-selected)::before,
+    html body .playControls .shuffleControl[data-ow-icon-tone='light']:not(.m-shuffling):not(.sc-button-selected) svg,
+    html body .playControls .repeatControl[data-ow-icon-tone='light']:not(.m-one):not(.m-all):not(.sc-button-selected)::before,
+    html body .playControls .repeatControl[data-ow-icon-tone='light']:not(.m-one):not(.m-all):not(.sc-button-selected) svg {
+      filter: brightness(0) !important;
+    }
+    html body .playControls button.ouwave-lyrics-circle.bottom[data-ow-icon-tone='light'] {
+      background: rgba(255, 255, 255, 0.36) !important;
+      border-color: rgba(0, 0, 0, 0.18) !important;
+      color: #111111 !important;
     }
   `;
 }
@@ -559,12 +686,173 @@ export class LiquidGlassController {
   private cachedDispUrl = '';
   private cachedDispKey = '';
   private iframeTimer: number | null = null;
+  private contrastTimer: number | null = null;
+  private sampleCanvas: HTMLCanvasElement | null = null;
+  private cachedBgSrc = '';
+  private cachedBgImg: HTMLImageElement | null = null;
+  private cachedBgImgLoaded = false;
 
   setState(config: LiquidGlassConfig, theme: SiteTheme, oled: boolean): void {
     this.config = { ...config };
     this.theme = theme;
     this.oled = oled;
     this.apply();
+  }
+
+  private sampleMediaLuminance(
+    media: HTMLVideoElement | HTMLImageElement,
+    mediaW: number,
+    mediaH: number,
+    rect: DOMRect,
+    brightnessMul: number,
+    dimAlpha: number,
+  ): number | null {
+    if (mediaW <= 0 || mediaH <= 0 || window.innerWidth <= 0 || window.innerHeight <= 0) return null;
+    if (!this.sampleCanvas) {
+      this.sampleCanvas = document.createElement('canvas');
+      this.sampleCanvas.width = 4;
+      this.sampleCanvas.height = 4;
+    }
+    const ctx = this.sampleCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const mediaAspect = mediaW / mediaH;
+    const viewAspect = vw / vh;
+    let drawW = vw;
+    let drawH = vh;
+    let offsetX = 0;
+    let offsetY = 0;
+    if (mediaAspect > viewAspect) {
+      drawH = vh;
+      drawW = vh * mediaAspect;
+      offsetX = (vw - drawW) / 2;
+    } else {
+      drawW = vw;
+      drawH = vw / mediaAspect;
+      offsetY = (vh - drawH) / 2;
+    }
+    const sx = ((rect.left - offsetX) / drawW) * mediaW;
+    const sy = ((rect.top - offsetY) / drawH) * mediaH;
+    const sw = Math.max(1, (rect.width / drawW) * mediaW);
+    const sh = Math.max(1, (rect.height / drawH) * mediaH);
+
+    try {
+      ctx.clearRect(0, 0, 4, 4);
+      ctx.drawImage(media, sx, sy, sw, sh, 0, 0, 4, 4);
+      const data = ctx.getImageData(0, 0, 4, 4).data;
+      let lumSum = 0;
+      const px = data.length / 4;
+      for (let i = 0; i < data.length; i += 4) {
+        const r = Math.min(255, data[i] * brightnessMul) * (1 - dimAlpha);
+        const g = Math.min(255, data[i + 1] * brightnessMul) * (1 - dimAlpha);
+        const b = Math.min(255, data[i + 2] * brightnessMul) * (1 - dimAlpha);
+        lumSum += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+      }
+      return lumSum / px;
+    } catch {
+      return null;
+    }
+  }
+
+  private sampleDomLuminance(cx: number, cy: number): number {
+    try {
+      const stack = document.elementsFromPoint(cx, cy);
+      for (const el of stack) {
+        if (el.closest('.playControls')) continue;
+        const bg = getComputedStyle(el).backgroundColor;
+        const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/.exec(bg);
+        if (!m) continue;
+        const a = m[4] === undefined ? 1 : Number(m[4]);
+        if (a < 0.35) continue;
+        return (0.2126 * Number(m[1]) + 0.7152 * Number(m[2]) + 0.0722 * Number(m[3])) / 255;
+      }
+    } catch {
+      // Ignore
+    }
+    return this.theme === 'light' ? 0.92 : 0.08;
+  }
+
+  private updateBottomBarContrast(): void {
+    if (document.hidden || this.config.intensity <= 0) return;
+    const buttons = document.querySelectorAll<HTMLElement>(
+      '.playControls .skipControl, .playControls .playControl, .playControls .shuffleControl, .playControls .repeatControl, .playControls .volume__button, .playControls .playbackSoundBadge__showQueue, .playControls button.ouwave-lyrics-circle.bottom',
+    );
+    if (buttons.length === 0) return;
+
+    const bgLayer = document.getElementById('ouwave-custom-bg-layer');
+    const bgVideo = bgLayer?.querySelector<HTMLVideoElement>('.ow-bg-video');
+    const bgImgDiv = bgLayer?.querySelector<HTMLDivElement>('.ow-bg-img');
+    const bgDimEl = bgLayer?.querySelector<HTMLDivElement>('.ow-bg-dim');
+
+    let brightnessMul = 1;
+    let dimAlpha = 0;
+    if (bgLayer) {
+      const filterEl = bgVideo ?? bgImgDiv;
+      if (filterEl) {
+        const bm = /brightness\(([0-9.]+)%\)/.exec(filterEl.style.filter);
+        if (bm) brightnessMul = Number(bm[1]) / 100;
+      }
+      if (bgDimEl) {
+        const dm = /rgba?\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\)/.exec(bgDimEl.style.backgroundColor);
+        if (dm) dimAlpha = Number(dm[1]);
+      }
+    }
+
+    if (bgImgDiv && !bgVideo) {
+      const match = /url\(["']?([^"')]+)["']?\)/.exec(bgImgDiv.style.backgroundImage);
+      const rawUrl = match ? match[1].replace(/%22/g, '"') : '';
+      if (rawUrl && rawUrl !== this.cachedBgSrc) {
+        this.cachedBgSrc = rawUrl;
+        this.cachedBgImgLoaded = false;
+        const img = new Image();
+        img.onload = () => {
+          if (this.cachedBgSrc === rawUrl) this.cachedBgImgLoaded = true;
+        };
+        img.src = rawUrl;
+        this.cachedBgImg = img;
+      }
+    } else if (!bgImgDiv) {
+      this.cachedBgSrc = '';
+      this.cachedBgImg = null;
+      this.cachedBgImgLoaded = false;
+    }
+
+    for (const btn of buttons) {
+      const rect = btn.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+
+      let lum: number | null = null;
+      if (bgVideo && bgVideo.readyState >= 2) {
+        lum = this.sampleMediaLuminance(
+          bgVideo,
+          bgVideo.videoWidth,
+          bgVideo.videoHeight,
+          rect,
+          brightnessMul,
+          dimAlpha,
+        );
+      } else if (this.cachedBgImg && this.cachedBgImgLoaded) {
+        lum = this.sampleMediaLuminance(
+          this.cachedBgImg,
+          this.cachedBgImg.naturalWidth,
+          this.cachedBgImg.naturalHeight,
+          rect,
+          brightnessMul,
+          dimAlpha,
+        );
+      }
+      if (lum === null) {
+        lum = this.sampleDomLuminance(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      }
+
+      const prev = btn.getAttribute('data-ow-icon-tone') === 'light' ? 'light' : 'dark';
+      const next = prev === 'light' ? (lum < 0.44 ? 'dark' : 'light') : lum > 0.56 ? 'light' : 'dark';
+      if (btn.getAttribute('data-ow-icon-tone') !== next) {
+        btn.setAttribute('data-ow-icon-tone', next);
+      }
+    }
   }
 
   private applyToDoc(doc: Document, css: string, svgMarkup?: string): void {
@@ -604,6 +892,13 @@ export class LiquidGlassController {
         clearInterval(this.iframeTimer);
         this.iframeTimer = null;
       }
+      if (this.contrastTimer !== null) {
+        clearInterval(this.contrastTimer);
+        this.contrastTimer = null;
+      }
+      document
+        .querySelectorAll('.playControls [data-ow-icon-tone]')
+        .forEach((el) => el.removeAttribute('data-ow-icon-tone'));
       return;
     }
 
@@ -620,6 +915,13 @@ export class LiquidGlassController {
 
     const webi = getWebiDoc();
     if (webi) this.applyToDoc(webi, css, svgMarkup);
+
+    this.updateBottomBarContrast();
+    if (this.contrastTimer === null) {
+      this.contrastTimer = window.setInterval(() => {
+        this.updateBottomBarContrast();
+      }, 260);
+    }
 
     if (this.iframeTimer === null) {
       this.iframeTimer = window.setInterval(() => {

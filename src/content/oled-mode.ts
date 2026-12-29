@@ -138,11 +138,11 @@ const OLED_CSS = `
     background-color: #141414 !important;
   }
 
-  .playControls button[class*='ouwave-'] {
+  .playControls :where(button[class*='ouwave-']) {
     background-color: #000000 !important;
   }
 
-  .playControls button[class*='ouwave-']:hover {
+  .playControls :where(button[class*='ouwave-']):hover {
     background-color: #141414 !important;
   }
 

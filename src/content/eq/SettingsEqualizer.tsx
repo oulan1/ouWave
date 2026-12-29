@@ -13,11 +13,15 @@ import type {
   EqualizerPreset,
   EqualizerSettings,
   LiquidGlassConfig,
+  MemoryStats,
   NativeEqStatus,
 } from '../../shared/types';
 import type { SiteTheme } from '../theme';
 import { LiquidGlassLab } from './LiquidGlassLab';
+import { SystemSettings } from './SystemSettings';
 import { ThemeStudio, type UploadedWallpaperMedia } from './ThemeStudio';
+
+type SettingsTabId = 'eq' | 'theme' | 'system';
 
 export interface SettingsEqualizerProps {
   theme: SiteTheme;
@@ -32,6 +36,12 @@ export interface SettingsEqualizerProps {
   bgConfig: CustomBackgroundConfig;
   bgPreviewUrl: string;
   bgIsVideo: boolean;
+  localizerEnabled: boolean;
+  tasteOnlyMode: boolean;
+  adBlockEnabled: boolean;
+  ramOptimizationEnabled: boolean;
+  memStats: MemoryStats | null;
+  trimStatus: string | null;
   onChange: (next: EqualizerSettings) => void;
   onToggleOled: (enabled: boolean) => void;
   onToggleSnow: (enabled: boolean) => void;
@@ -42,6 +52,12 @@ export interface SettingsEqualizerProps {
   onChangeBgConfig: (next: CustomBackgroundConfig) => void;
   onUploadWallpaperMedia: (media: UploadedWallpaperMedia) => void;
   onRemoveWallpaper: () => void;
+  onToggleLocalizer: (enabled: boolean) => void;
+  onToggleTasteOnly: (enabled: boolean) => void;
+  onToggleAdBlock: (enabled: boolean) => void;
+  onToggleRamOpt: (enabled: boolean) => void;
+  onRefreshMemory: () => void;
+  onTrimNow: () => void;
 }
 
 function fmtDb(v: number): string {
@@ -63,6 +79,12 @@ export function SettingsEqualizer({
   bgConfig,
   bgPreviewUrl,
   bgIsVideo,
+  localizerEnabled,
+  tasteOnlyMode,
+  adBlockEnabled,
+  ramOptimizationEnabled,
+  memStats,
+  trimStatus,
   onChange,
   onToggleOled,
   onToggleSnow,
@@ -73,8 +95,15 @@ export function SettingsEqualizer({
   onChangeBgConfig,
   onUploadWallpaperMedia,
   onRemoveWallpaper,
+  onToggleLocalizer,
+  onToggleTasteOnly,
+  onToggleAdBlock,
+  onToggleRamOpt,
+  onRefreshMemory,
+  onTrimNow,
 }: SettingsEqualizerProps) {
   const [presetName, setPresetName] = useState('');
+  const [activeTab, setActiveTab] = useState<SettingsTabId>('eq');
 
   const handleBand = (idx: number, raw: number) => {
     const nextBands = [...settings.bands];
@@ -152,30 +181,67 @@ export function SettingsEqualizer({
       <div class="eq-header">
         <div class="eq-title-group">
           <div class="eq-title-row">
-            <h2 class="eq-title">Эквалайзер</h2>
+            <h2 class="eq-title">Настройки ouWave</h2>
             <span class={`eq-status ${statusMeta.cls}`}>{statusMeta.label}</span>
           </div>
           <span class="eq-sub">
-            10 полос (-12..+12 dB), preamp и мягкий лимитер против клиппинга. Изменения применяются мгновенно.
+            Эквалайзер, жидкое стекло, фоны, русификатор, блокировщик рекламы и оптимизация памяти — всё в одном месте.
           </span>
         </div>
 
-        <label class="eq-switch">
-          <span>{settings.enabled ? 'Вкл' : 'Выкл'}</span>
-          <input
-            type="checkbox"
-            checked={settings.enabled}
-            onChange={(e) =>
-              onChange({
-                ...settings,
-                enabled: (e.target as HTMLInputElement).checked,
-              })
-            }
-          />
-          <span class="eq-switch-track" />
-        </label>
+        {activeTab === 'eq' && (
+          <label class="eq-switch">
+            <span>{settings.enabled ? 'Вкл' : 'Выкл'}</span>
+            <input
+              type="checkbox"
+              checked={settings.enabled}
+              onChange={(e) =>
+                onChange({
+                  ...settings,
+                  enabled: (e.target as HTMLInputElement).checked,
+                })
+              }
+            />
+            <span class="eq-switch-track" />
+          </label>
+        )}
       </div>
 
+      <div class="eq-tabs" role="tablist" aria-label="Разделы настроек ouWave">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'eq'}
+          class={`eq-tab ${activeTab === 'eq' ? 'active' : ''}`}
+          onClick={() => setActiveTab('eq')}
+        >
+          Эквалайзер
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'theme'}
+          class={`eq-tab ${activeTab === 'theme' ? 'active' : ''}`}
+          onClick={() => setActiveTab('theme')}
+        >
+          Оформление и стекло
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'system'}
+          class={`eq-tab ${activeTab === 'system' ? 'active' : ''}`}
+          onClick={() => {
+            setActiveTab('system');
+            onRefreshMemory();
+          }}
+        >
+          Система и память
+        </button>
+      </div>
+
+      {activeTab === 'eq' && (
+        <>
       <div class="eq-presets">
         {BUILTIN_EQ_PRESETS.map((preset) => (
           <button
@@ -279,7 +345,11 @@ export function SettingsEqualizer({
           </div>
         </div>
       </div>
+        </>
+      )}
 
+      {activeTab === 'theme' && (
+        <>
       <div class="eq-extras" aria-label="Оформление SoundCloud">
         <div class="eq-extra-item">
           <div class="eq-extra-text">
@@ -356,6 +426,25 @@ export function SettingsEqualizer({
         onUploadWallpaperMedia={onUploadWallpaperMedia}
         onRemoveWallpaper={onRemoveWallpaper}
       />
+        </>
+      )}
+
+      {activeTab === 'system' && (
+        <SystemSettings
+          localizerEnabled={localizerEnabled}
+          tasteOnlyMode={tasteOnlyMode}
+          adBlockEnabled={adBlockEnabled}
+          ramOptimizationEnabled={ramOptimizationEnabled}
+          memStats={memStats}
+          trimStatus={trimStatus}
+          onToggleLocalizer={onToggleLocalizer}
+          onToggleTasteOnly={onToggleTasteOnly}
+          onToggleAdBlock={onToggleAdBlock}
+          onToggleRamOpt={onToggleRamOpt}
+          onRefreshMemory={onRefreshMemory}
+          onTrimNow={onTrimNow}
+        />
+      )}
     </section>
   );
 }

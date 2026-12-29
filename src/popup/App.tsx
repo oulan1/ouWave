@@ -1,17 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
-import { getPresetName } from '../shared/eq-presets';
-import {
-  getStorageValues,
-  setAdBlockEnabled,
-  setDefaultPlaylist,
-  setLocalizerEnabled,
-  setRamOptimizationEnabled,
-  setTasteOnlyMode,
-} from '../shared/storage';
+import { getStorageValues, setDefaultPlaylist } from '../shared/storage';
 import type {
-  EqualizerSettings,
   ListeningStatsSummary,
-  MemoryStats,
   OwnedPlaylistSummary,
   UpdateCache,
   WaveDashboardData,
@@ -31,10 +21,6 @@ function fmtDurationRu(sec: number): string {
 const REPO_URL = 'https://github.com/oulan1/ouWave';
 const WIN_UPDATE_CMD =
   'powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; iex (irm \'https://raw.githubusercontent.com/oulan1/ouWave/main/scripts/update.ps1\')"';
-
-function formatMb(bytes: number): string {
-  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
-}
 
 function ScoreSection({
   title,
@@ -79,18 +65,11 @@ export function App() {
       ? chrome.runtime.getManifest().version
       : '1.0.0';
 
-  const [localizerOn, setLocalizerOn] = useState(true);
-  const [ramOptOn, setRamOptOn] = useState(true);
-  const [adBlockOn, setAdBlockOn] = useState(true);
-  const [tasteOnlyOn, setTasteOnlyOn] = useState(true);
   const [ownedPlaylists, setOwnedPlaylists] = useState<OwnedPlaylistSummary[]>([]);
   const [defaultPlaylistId, setDefaultPlaylistId] = useState<number | null>(null);
-  const [eqSettings, setEqSettings] = useState<EqualizerSettings | null>(null);
   const [updateCache, setUpdateCache] = useState<UpdateCache | null>(null);
-  const [memStats, setMemStats] = useState<MemoryStats | null>(null);
   const [stats, setStats] = useState<ListeningStatsSummary | null>(null);
   const [statsRange, setStatsRange] = useState<'week' | 'month'>('week');
-  const [trimStatus, setTrimStatus] = useState<string | null>(null);
   const [resetStatus, setResetStatus] = useState<string | null>(null);
   const [showTopGuide, setShowTopGuide] = useState(false);
   const [showBottomGuide, setShowBottomGuide] = useState(false);
@@ -121,26 +100,10 @@ export function App() {
     }
   };
 
-  const refreshMemory = async () => {
-    try {
-      const stats = (await chrome.runtime.sendMessage({
-        type: 'GET_SC_STATS',
-      })) as MemoryStats | null;
-      if (stats) setMemStats(stats);
-    } catch {
-      setMemStats(null);
-    }
-  };
-
   useEffect(() => {
     void (async () => {
       const vals = await getStorageValues();
-      setLocalizerOn(vals.localizerEnabled);
-      setRamOptOn(vals.ramOptimizationEnabled);
-      setAdBlockOn(vals.adBlockEnabled);
-      setTasteOnlyOn(vals.tasteOnlyMode);
       setDefaultPlaylistId(vals.defaultPlaylistId);
-      setEqSettings(vals.equalizer);
       setUpdateCache(vals.updateCache);
 
       // Background update check (respects 6h cache)
@@ -161,7 +124,7 @@ export function App() {
         setScOpen(false);
       }
 
-      await Promise.all([refreshMemory(), refreshDashboard()]);
+      await refreshDashboard();
       try {
         const pls = (await chrome.runtime.sendMessage({
           type: 'GET_OWNED_PLAYLISTS',
@@ -178,55 +141,12 @@ export function App() {
     window.close();
   };
 
-  const handleToggleLocalizer = async (next: boolean) => {
-    setLocalizerOn(next);
-    await setLocalizerEnabled(next);
-  };
-
-  const handleToggleRamOpt = async (next: boolean) => {
-    setRamOptOn(next);
-    await setRamOptimizationEnabled(next);
-  };
-
-  const handleToggleAdBlock = async (next: boolean) => {
-    setAdBlockOn(next);
-    await setAdBlockEnabled(next);
-  };
-
-  const handleToggleTasteOnly = async (next: boolean) => {
-    setTasteOnlyOn(next);
-    await setTasteOnlyMode(next);
-  };
-
   const handleSelectDefaultPlaylist = async (rawId: string) => {
     const id = rawId ? Number(rawId) : null;
     const found = ownedPlaylists.find((p) => p.id === id);
     const title = found?.title ?? '';
     setDefaultPlaylistId(id);
     await setDefaultPlaylist(id, title);
-  };
-
-  const handleTrimNow = async () => {
-    setTrimStatus('Чищу…');
-    try {
-      const res = (await chrome.runtime.sendMessage({
-        type: 'TRIM_SC_NOW',
-      })) as { ok?: boolean; trimmedBuffers?: number } | null;
-      await refreshMemory();
-      setTrimStatus(
-        res?.trimmedBuffers && res.trimmedBuffers > 0
-          ? `Очищено буферов: ${res.trimmedBuffers}`
-          : 'Память проверена',
-      );
-    } catch {
-      setTrimStatus('Откройте SoundCloud');
-    }
-    window.setTimeout(() => setTrimStatus(null), 2600);
-  };
-
-  const handleOpenSettings = () => {
-    chrome.runtime.sendMessage({ type: 'OPEN_SC_SETTINGS' }).catch(() => {});
-    window.close();
   };
 
   const openExtNow = async () => {
@@ -422,106 +342,6 @@ export function App() {
           </div>
         </div>
       </header>
-
-      {/* Quick toggles */}
-      <section class="pp-card">
-        <div class="pp-row">
-          <div class="pp-row-text">
-            <span class="pp-label">Русификатор интерфейса SoundCloud</span>
-            <span class="pp-hint">Переводит UI без затрагивания треков и ников</span>
-          </div>
-          <label class="pp-switch">
-            <input
-              type="checkbox"
-              checked={localizerOn}
-              onChange={(e) => void handleToggleLocalizer((e.target as HTMLInputElement).checked)}
-            />
-            <span class="pp-switch-track" />
-          </label>
-        </div>
-
-        <div class="pp-row" style="padding-top:6px;border-top:1px solid var(--border);">
-          <div class="pp-row-text">
-            <span class="pp-label">Только рекомендации (без лайков SC)</span>
-            <span class="pp-hint">👍 / 👎, дослушивания и повторы обучают волну локально, без лайков в аккаунте</span>
-          </div>
-          <label class="pp-switch">
-            <input
-              type="checkbox"
-              checked={tasteOnlyOn}
-              onChange={(e) => void handleToggleTasteOnly((e.target as HTMLInputElement).checked)}
-            />
-            <span class="pp-switch-track" />
-          </label>
-        </div>
-
-        <div class="pp-row" style="padding-top:6px;border-top:1px solid var(--border);">
-          <div class="pp-row-text">
-            <span class="pp-label">Блокировка рекламы и промо SC</span>
-            <span class="pp-hint">Скрывает баннеры, Pro-промо и рекламные посты</span>
-          </div>
-          <label class="pp-switch">
-            <input
-              type="checkbox"
-              checked={adBlockOn}
-              onChange={(e) => void handleToggleAdBlock((e.target as HTMLInputElement).checked)}
-            />
-            <span class="pp-switch-track" />
-          </label>
-        </div>
-
-        <div class="pp-row" style="padding-top:6px;border-top:1px solid var(--border);">
-          <div class="pp-row-text">
-            <span class="pp-label">Режим оптимизации ОЗУ</span>
-            <span class="pp-hint">Триммер буфера и content-visibility ленты</span>
-          </div>
-          <label class="pp-switch">
-            <input
-              type="checkbox"
-              checked={ramOptOn}
-              onChange={(e) => void handleToggleRamOpt((e.target as HTMLInputElement).checked)}
-            />
-            <span class="pp-switch-track" />
-          </label>
-        </div>
-
-        <div class="pp-mem-row">
-          <span class="pp-mem-val">
-            {trimStatus ? (
-              <strong style="color:var(--purple-1)">{trimStatus}</strong>
-            ) : memStats?.available ? (
-              <>
-                JS-память SC: <strong>{formatMb(memStats.usedJSHeapSize)}</strong>
-              </>
-            ) : (
-              'JS-память SC: Недоступно'
-            )}
-          </span>
-          <button type="button" class="pp-small-btn" onClick={() => void handleTrimNow()}>
-            Почистить сейчас
-          </button>
-        </div>
-      </section>
-
-      {/* Equalizer status card */}
-      <section class="pp-card">
-        <div class="pp-row">
-          <div class="pp-row-text">
-            <div style="display:flex;align-items:center;gap:6px;">
-              <span class="pp-label">Эквалайзер</span>
-              <span class={`pp-badge-eq ${eqSettings?.enabled ? 'on' : ''}`}>
-                {eqSettings?.enabled ? 'Вкл' : 'Выкл'}
-              </span>
-            </div>
-            <span class="pp-hint">
-              Пресет: {eqSettings ? getPresetName(eqSettings) : 'По умолчанию (Flat)'}
-            </span>
-          </div>
-          <button type="button" class="pp-small-btn sc" onClick={handleOpenSettings}>
-            Открыть в настройках SC
-          </button>
-        </div>
-      </section>
 
       {/* Default 1-click playlist selector */}
       <section class="pp-card">
