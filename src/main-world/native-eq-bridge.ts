@@ -298,7 +298,8 @@ export class NativeEqBridge {
       }
     }
     const playingBtn = document.querySelector<HTMLButtonElement>('.playControls .playControl.playing');
-    if (playingBtn) {
+    // CRITICAL: never click the bottom bar button while «Моя волна» owns it (that self-pauses Wave!)
+    if (playingBtn && !playingBtn.closest('[data-ouwave-wave-bar="true"]')) {
       try {
         playingBtn.click();
       } catch {

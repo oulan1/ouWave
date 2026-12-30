@@ -1528,8 +1528,10 @@ class OuWaveContentApp {
   ): Promise<void> {
     this.waveUserStopped = false;
     const player = this.ensurePlayer();
-    // Mutual pause native SC player
-    this.postToMain({ type: 'PAUSE_NATIVE' });
+    // Mutual pause native SC player only when taking over from native playback
+    if (!this.waveOwnsBottomBar) {
+      this.postToMain({ type: 'PAUSE_NATIVE' });
+    }
 
     const commitUiState = async () => {
       if (this.freshRefreshTrackId !== stream.track.id) {
@@ -1624,9 +1626,12 @@ class OuWaveContentApp {
       this.waveUserStopped = false;
       this.clearPlaybackRetry();
       player.unlockStandbyDeck();
-      // Mutual pause native SC player when resuming My Wave
+      // Mutual pause native SC player only when taking over from native playback
+      const wasOwning = this.waveOwnsBottomBar;
       this.waveOwnsBottomBar = true;
-      this.postToMain({ type: 'PAUSE_NATIVE' });
+      if (!wasOwning) {
+        this.postToMain({ type: 'PAUSE_NATIVE' });
+      }
       // Reward replay if restarted near the end (disabled in taste-only mode)
       const st = player.getListenedStats();
       if (

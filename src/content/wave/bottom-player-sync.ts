@@ -710,6 +710,8 @@ export class BottomPlayerSync {
     if (target.closest('.playControl')) {
       ev.preventDefault();
       ev.stopPropagation();
+      // Ignore synthetic programmatic clicks so PAUSE_NATIVE / SC scripts can never self-pause «Моя волна»
+      if (!ev.isTrusted) return;
       this.handlers.onTogglePlay();
       this.handlers.onInteraction(this.state?.playing ? 'Пауза из нижнего плеера' : 'Пуск из нижнего плеера');
       return;

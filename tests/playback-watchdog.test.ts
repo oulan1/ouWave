@@ -128,3 +128,30 @@ describe('HotHistoryCache signed stream TTL', () => {
     expect(cache.consumePreloadedNext(10)).toBeNull();
   });
 });
+
+describe('NativeEqBridge.pauseNativePlayers self-pause guard', () => {
+  it('never clicks .playControl.playing while My Wave owns the bottom bar', async () => {
+    const { NativeEqBridge } = await import('../src/main-world/native-eq-bridge');
+    const bridge = new NativeEqBridge(() => {}, () => {});
+
+    const root = document.createElement('div');
+    root.className = 'playControls';
+    root.setAttribute('data-ouwave-wave-bar', 'true');
+    const btn = document.createElement('button');
+    btn.className = 'playControl playing';
+    const onWaveClick = vi.fn();
+    btn.addEventListener('click', onWaveClick);
+    root.appendChild(btn);
+    document.body.appendChild(root);
+
+    bridge.pauseNativePlayers();
+    expect(onWaveClick).not.toHaveBeenCalled();
+
+    // When Wave does NOT own the bar, native SC playing button IS clicked
+    root.removeAttribute('data-ouwave-wave-bar');
+    bridge.pauseNativePlayers();
+    expect(onWaveClick).toHaveBeenCalledTimes(1);
+
+    root.remove();
+  });
+});
