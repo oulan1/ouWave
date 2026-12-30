@@ -68,6 +68,8 @@ export interface FilterContext {
   filters: WaveFilters;
   state: ScScoringState;
   now?: number;
+  /** Used as a last-resort fallback if strict discovery leaves the pool nearly empty. */
+  allowSeenFallback?: boolean;
 }
 
 export function passesHardFilters(track: ScTrack, ctx: FilterContext): boolean {
@@ -84,12 +86,14 @@ export function passesHardFilters(track: ScTrack, ctx: FilterContext): boolean {
     return false;
   }
 
-  // 4. Reject banned tracks, muted artists, and tracks on cooldown
+  // 4. Reject banned tracks, muted artists, and tracks on cooldown (outside 'favorite' mode)
   if (ctx.state.bannedTrackIds.has(track.id)) return false;
   if (ctx.state.mutedArtistIds.has(track.user_id)) return false;
 
-  const hist = ctx.state.trackHistory.get(track.id);
-  if (hist && hist.cooldownUntil > now) return false;
+  if (ctx.filters.mood !== 'favorite') {
+    const hist = ctx.state.trackHistory.get(track.id);
+    if (hist && hist.cooldownUntil > now) return false;
+  }
 
   return true;
 }
@@ -115,6 +119,10 @@ export function passesUserFilters(track: ScTrack, ctx: FilterContext): boolean {
     if (state.likedTrackIds.has(track.id)) return false;
     if (state.sessionHistoryTrackIds.has(track.id)) return false;
     if (state.trackHistory.has(track.id)) return false;
+  } else if (filters.mood === 'default') {
+    // «Моя волна» by default is for discovering fresh music: avoid already-liked & recently heard tracks
+    if (state.likedTrackIds.has(track.id)) return false;
+    if (!ctx.allowSeenFallback && state.sessionHistoryTrackIds.has(track.id)) return false;
   } else if (filters.mood === 'niche') {
     if (!isNicheTrack(track)) return false;
   } else if (filters.mood === 'popular') {

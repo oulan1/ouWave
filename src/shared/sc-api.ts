@@ -347,13 +347,15 @@ export async function fetchCharts(
   kind: 'top' | 'trending' = 'top',
   limit = 40,
   signal?: AbortSignal,
+  offset = 0,
 ): Promise<ScTrack[]> {
   const slug =
     genre && SC_GENRES.includes(genre as ScGenre)
       ? `soundcloud:genres:${GENRE_SLUGS[genre as ScGenre]}`
       : 'soundcloud:genres:all-music';
+  const offsetParam = offset > 0 ? `&offset=${Math.floor(offset)}` : '';
   const data = await fetchJson<{ collection?: { track?: ScTrack }[] }>(
-    `${API_BASE}/charts?kind=${kind}&genre=${encodeURIComponent(slug)}&limit=${limit}`,
+    `${API_BASE}/charts?kind=${kind}&genre=${encodeURIComponent(slug)}&limit=${limit}${offsetParam}`,
     session,
     signal,
   );
@@ -368,12 +370,14 @@ export async function searchTracks(
   limit = 30,
   genre?: string,
   signal?: AbortSignal,
+  offset = 0,
 ): Promise<ScTrack[]> {
   const params = new URLSearchParams({
     q: query,
     limit: String(limit),
   });
   if (genre) params.set('filter.genre_or_tag', genre);
+  if (offset > 0) params.set('offset', String(Math.floor(offset)));
   const data = await fetchJson<{ collection?: ScTrack[] }>(
     `${API_BASE}/search/tracks?${params.toString()}`,
     session,

@@ -207,6 +207,7 @@ class OuWaveContentApp {
   private nativePalette: WavePalette = DEFAULT_SC_PALETTE;
   private lastNativeArtUrl = '';
   private crossfadeInProgress = false;
+  private bgRefillAbort: AbortController | null = null;
   private waveUserStopped = true;
   private retryTimer: number | null = null;
   private retryAttempt = 0;
@@ -766,6 +767,11 @@ class OuWaveContentApp {
         onStreamStuck: (info) => {
           void this.handleStreamStuck(info.reason, info.currentTime);
         },
+        onTransitionStuck: () => {
+          if (!this.waveUserStopped && !this.player?.isUserPaused() && !this.playing) {
+            this.schedulePlaybackRetry();
+          }
+        },
         onSeekBack: (deltaSec) => {
           void this.handleSeekBack(deltaSec);
         },
@@ -1119,8 +1125,15 @@ class OuWaveContentApp {
     return out;
   }
 
-  private async fetchCandidates(): Promise<ScTrack[]> {
-    const signal = this.ensurePlayer().getCurrentAbortSignal();
+  private async fetchCandidates(isBackground = false): Promise<ScTrack[]> {
+    let signal: AbortSignal;
+    if (isBackground) {
+      this.bgRefillAbort?.abort();
+      this.bgRefillAbort = new AbortController();
+      signal = this.bgRefillAbort.signal;
+    } else {
+      signal = this.ensurePlayer().getCurrentAbortSignal();
+    }
     const candidates: ScTrack[] = [];
 
     // Ensure client_id is available (passively captured from SC)
@@ -1143,13 +1156,19 @@ class OuWaveContentApp {
     const tasks: Promise<ScTrack[]>[] = [];
     const relatedTasks: Promise<ScTrack[]>[] = [];
 
-    // Priority source: /related from current track + diverse sample of liked & playlist tracks
+    // Priority source: 2-hop /related discovery seeds (recent fresh tracks + diverse likes/playlists)
     const allSeedIds = [
       ...new Set<number>([...this.baselineSeedIds, ...state.likedTrackIds]),
     ];
     const chosenSeeds: number[] = [];
-    if (this.currentTrack) chosenSeeds.push(this.currentTrack.id);
-    const seedBudget = this.filters.mood === 'favorite' ? 6 : 5;
+    if (this.currentTrack && !this.sessionContext.skippedArtists.has(this.currentTrack.user_id)) {
+      chosenSeeds.push(this.currentTrack.id);
+    }
+    // 2-hop seeds from tracks that actually resonated in this session (explores new neighborhoods!)
+    for (const deepId of this.pickSample(this.sessionContext.deepSeedTrackIds, 2)) {
+      if (!chosenSeeds.includes(deepId)) chosenSeeds.push(deepId);
+    }
+    const seedBudget = this.filters.mood === 'favorite' ? 6 : 6;
     for (const id of this.pickSample(
       allSeedIds.filter((id) => !chosenSeeds.includes(id)),
       Math.max(0, seedBudget - chosenSeeds.length),
@@ -1165,39 +1184,59 @@ class OuWaveContentApp {
       tasks.push(fetchUserLikes(this.session, 50, signal));
     }
 
-    // Top positive taste genres from likes/playlists/history (avoid drowning taste in global all-music charts)
+    // Top positive taste genres from likes/playlists/history
     const topTasteGenres = [...state.genreWeights.entries()]
       .filter(([g, w]) => w > 0 && isDisplayableGenre(g))
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 3)
+      .slice(0, 4)
       .map(([g]) => g);
+
+    // Randomize offsets so every queue rebuild pulls fresh cuts instead of the exact same Top-30 forced hits!
+    const pickOffset = (choices: number[]) => choices[Math.floor(Math.random() * choices.length)];
+    const isDefaultDiscovery = this.filters.mood === 'default' || this.filters.mood === 'unfamiliar';
+    const trendingOffsets = [0, 25, 50, 75, 100];
+    const topOffsets = isDefaultDiscovery ? [25, 50, 80, 120] : [0, 20, 40];
 
     if (this.filters.genres.length > 0) {
       for (const g of this.filters.genres.slice(0, 4)) {
-        tasks.push(fetchCharts(this.session, g, 'top', 35, signal));
-        tasks.push(fetchCharts(this.session, g, 'trending', 25, signal));
+        tasks.push(fetchCharts(this.session, g, 'trending', 25, signal, pickOffset(trendingOffsets)));
+        if (!isDefaultDiscovery || Math.random() < 0.4) {
+          tasks.push(fetchCharts(this.session, g, 'top', 20, signal, pickOffset(topOffsets)));
+        }
       }
     } else if (topTasteGenres.length > 0) {
-      for (const g of topTasteGenres) {
-        tasks.push(fetchCharts(this.session, g, 'top', 30, signal));
-        tasks.push(fetchCharts(this.session, g, 'trending', 20, signal));
+      for (const g of this.pickSample(topTasteGenres, 3)) {
+        tasks.push(fetchCharts(this.session, g, 'trending', 25, signal, pickOffset(trendingOffsets)));
+        if (!isDefaultDiscovery || Math.random() < 0.35) {
+          tasks.push(fetchCharts(this.session, g, 'top', 20, signal, pickOffset(topOffsets)));
+        }
       }
     } else if (chosenSeeds.length === 0) {
-      // Only fall back to global all-music charts when user has no tastes/likes/playlists at all
-      tasks.push(fetchCharts(this.session, undefined, 'top', 50, signal));
-      tasks.push(fetchCharts(this.session, undefined, 'trending', 40, signal));
+      tasks.push(fetchCharts(this.session, undefined, 'trending', 35, signal, pickOffset(trendingOffsets)));
+      tasks.push(fetchCharts(this.session, undefined, 'top', 25, signal, pickOffset(topOffsets)));
     }
 
-    // Activity/language search supplement
-    const searchGenre = this.filters.genres[0] ?? topTasteGenres[0];
+    // Activity/language or fresh tag discovery supplement with randomized offset
+    const searchGenre = this.filters.genres[0] ?? this.pickSample(topTasteGenres, 1)[0];
+    const searchOffsets = [0, 20, 40, 60];
     if (this.filters.language === 'ru') {
-      tasks.push(searchTracks('русский', this.session, 30, searchGenre, signal));
+      tasks.push(searchTracks('русский', this.session, 30, searchGenre, signal, pickOffset(searchOffsets)));
     } else if (this.filters.language === 'instrumental') {
-      tasks.push(searchTracks('instrumental', this.session, 30, searchGenre, signal));
+      tasks.push(searchTracks('instrumental', this.session, 30, searchGenre, signal, pickOffset(searchOffsets)));
     } else if (this.filters.activity !== 'none') {
       const tag = ACTIVITY_PROFILE[this.filters.activity].tags[0];
       if (tag) {
-        tasks.push(searchTracks(tag, this.session, 30, searchGenre, signal));
+        tasks.push(searchTracks(tag, this.session, 30, searchGenre, signal, pickOffset(searchOffsets)));
+      }
+    } else if (isDefaultDiscovery) {
+      const topTags = [...state.tagWeights.entries()]
+        .filter(([t, w]) => w > 0 && t.length >= 3)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 6)
+        .map(([t]) => t);
+      const discoveryTag = this.pickSample(topTags, 1)[0];
+      if (discoveryTag) {
+        tasks.push(searchTracks(discoveryTag, this.session, 25, undefined, signal, pickOffset(searchOffsets)));
       }
     }
 
@@ -1213,20 +1252,20 @@ class OuWaveContentApp {
     }
     for (const list of otherResults) candidates.push(...list);
 
-    // Safety fallback only if taste seeds + genre charts yielded almost nothing
+    // Safety fallback only if taste seeds + trending yielded almost nothing
     if (candidates.length < 12 && this.filters.genres.length === 0) {
-      const [fbTop, fbTrend] = await Promise.all([
-        fetchCharts(this.session, undefined, 'top', 40, signal),
-        fetchCharts(this.session, undefined, 'trending', 30, signal),
+      const [fbTrend, fbTop] = await Promise.all([
+        fetchCharts(this.session, undefined, 'trending', 35, signal, pickOffset(trendingOffsets)),
+        fetchCharts(this.session, undefined, 'top', 25, signal, pickOffset(topOffsets)),
       ]);
-      candidates.push(...fbTop, ...fbTrend);
+      candidates.push(...fbTrend, ...fbTop);
     }
 
     return candidates;
   }
 
-  private async rebuildQueue(): Promise<void> {
-    const raw = await this.fetchCandidates();
+  private async rebuildQueue(isBackground = false): Promise<void> {
+    const raw = await this.fetchCandidates(isBackground);
     if (raw.length === 0) return;
     const state = await loadScoringState();
     const recent = this.recentPlayed.slice(-12);
@@ -1243,9 +1282,9 @@ class OuWaveContentApp {
   }
 
   private async preloadNextStream(): Promise<void> {
-    if (this.queue.length < 5 && !this.preloadingQueue) {
+    if (this.queue.length < 8 && !this.preloadingQueue) {
       this.preloadingQueue = true;
-      void this.rebuildQueue().finally(() => {
+      void this.rebuildQueue(true).finally(() => {
         this.preloadingQueue = false;
       });
     }
@@ -1299,7 +1338,7 @@ class OuWaveContentApp {
     const genre = normalizeGenre(this.currentTrack.genre, this.currentTrack.tag_list);
 
     // Positive implicit signals (50%+ engaged / 80%+ full listen) ALWAYS train local taste;
-    // short skips (<50%) give 0 permanent penalty and only steer the current session mood!
+    // short skips (<50%) give 0 permanent penalty, save a track-only 7d anti-repeat cooldown, and steer session mood!
     if (delta.artistDelta > 0 || delta.genreTagDelta > 0 || delta.cooldownMs > 0) {
       await this.applyTrackWeights(
         this.currentTrack,
@@ -1308,12 +1347,13 @@ class OuWaveContentApp {
         delta.cooldownMs,
         delta.outcome,
       );
-      this.consecutiveGenreSkips = 0;
-      this.lastSkippedGenre = '';
       if (delta.outcome === 'finished' || delta.outcome === 'engaged') {
+        this.consecutiveGenreSkips = 0;
+        this.lastSkippedGenre = '';
         recordSessionFeedback(this.sessionContext, this.currentTrack, delta.outcome);
       }
-    } else if (!this.currentLiked && (delta.outcome === 'skip_early' || delta.outcome === 'skip_mid')) {
+    }
+    if (!this.currentLiked && (delta.outcome === 'skip_early' || delta.outcome === 'skip_mid')) {
       recordSessionFeedback(this.sessionContext, this.currentTrack, delta.outcome);
       if (genre && genre === this.lastSkippedGenre) {
         this.consecutiveGenreSkips += 1;
@@ -1358,24 +1398,26 @@ class OuWaveContentApp {
     if (this.crossfadeInProgress || this.player?.isCrossfading()) {
       return;
     }
-    if (this.currentTrack) {
-      const st = this.player?.getListenedStats();
-      const dur = st?.durationSeconds || this.currentTrack.duration / 1000 || 180;
+    const finished = this.currentTrack;
+    const st = this.player?.getListenedStats();
+    // Advance playback IMMEDIATELY — never block the end-of-track transition on IndexedDB writes!
+    if (finished) {
+      const dur = st?.durationSeconds || finished.duration / 1000 || 180;
       const fin = scorePlaybackEnd(dur, dur);
-      await this.applyTrackWeights(
-        this.currentTrack,
+      this.consecutiveGenreSkips = 0;
+      this.lastSkippedGenre = '';
+      recordSessionFeedback(this.sessionContext, finished, 'finished');
+      void this.applyTrackWeights(
+        finished,
         fin.artistDelta,
         fin.genreTagDelta,
         fin.cooldownMs,
         fin.outcome,
       );
-      this.consecutiveGenreSkips = 0;
-      this.lastSkippedGenre = '';
-      recordSessionFeedback(this.sessionContext, this.currentTrack, 'finished');
-      await recordListenEvent({
-        seconds: st?.listenedSeconds ?? this.currentTrack.duration / 1000,
-        artist: this.currentTrack.user?.username ?? '',
-        genre: normalizeGenre(this.currentTrack.genre, this.currentTrack.tag_list),
+      void recordListenEvent({
+        seconds: st?.listenedSeconds ?? finished.duration / 1000,
+        artist: finished.user?.username ?? '',
+        genre: normalizeGenre(finished.genre, finished.tag_list),
         source: 'wave',
       });
     }
@@ -1392,22 +1434,24 @@ class OuWaveContentApp {
       if (this.currentStream && this.historyCursor === -1) {
         this.hotCache.putPrevious(this.currentStream);
       }
-      if (this.queue.length < 3) {
-        await this.rebuildQueue();
+      if (this.queue.length < 2) {
+        await this.rebuildQueue(true);
       }
-      if (startSeq !== this.navSeq) return;
+      if (startSeq !== this.navSeq || this.waveUserStopped || this.player?.isUserPaused()) return;
       let nextStream: ResolvedTrackStream | null = null;
       while (this.queue.length > 0 && !nextStream) {
         const candidate = this.queue.shift()!;
         const preloaded = this.hotCache.consumePreloadedNext(candidate.id);
         nextStream = preloaded ?? (await resolveTrackStream(candidate, this.session));
       }
-      if (startSeq !== this.navSeq) return;
+      if (startSeq !== this.navSeq || this.waveUserStopped || this.player?.isUserPaused()) return;
       if (nextStream) {
         handedOff = true;
         await this.activateStream(nextStream, true, Math.min(this.crossfadeSeconds, remainingSeconds));
         void this.preloadNextStream();
       }
+    } catch {
+      handedOff = false;
     } finally {
       this.crossfadeInProgress = false;
       // Never leave «Моя волна» silently stopped if background crossfade aborted or stream was unavailable!
@@ -1493,6 +1537,7 @@ class OuWaveContentApp {
         this.freshRefreshCount = 0;
         this.lastFreshRefreshAt = 0;
       }
+      this.sessionContext.sessionSeenTrackIds.add(stream.track.id);
       this.currentTrack = stream.track;
       this.currentStream = stream;
       this.waveOwnsBottomBar = true;
@@ -1555,8 +1600,10 @@ class OuWaveContentApp {
         void commitUiState();
       });
     } else {
-      await commitUiState();
+      // Fire loadStream immediately without blocking audio start on IndexedDB history writes
+      const uiPromise = commitUiState();
       await player.loadStream(stream, true);
+      await uiPromise;
     }
   }
 
@@ -1564,6 +1611,7 @@ class OuWaveContentApp {
     if (!this.currentTrack) {
       this.waveUserStopped = false;
       this.clearPlaybackRetry();
+      this.ensurePlayer().unlockStandbyDeck();
       await this.playNext(true);
       return;
     }
@@ -1575,6 +1623,7 @@ class OuWaveContentApp {
     } else {
       this.waveUserStopped = false;
       this.clearPlaybackRetry();
+      player.unlockStandbyDeck();
       // Mutual pause native SC player when resuming My Wave
       this.waveOwnsBottomBar = true;
       this.postToMain({ type: 'PAUSE_NATIVE' });

@@ -13,6 +13,7 @@ import {
 import {
   COOLDOWN_ENGAGED_MS,
   COOLDOWN_FINISHED_MS,
+  COOLDOWN_SKIP_MS,
   scoreAddToPlaylist,
   scoreColdStart,
   scoreDislike,
@@ -67,13 +68,13 @@ describe('scoring engine', () => {
     expect(scorePlaybackEnd(40, 200)).toMatchObject({
       artistDelta: 0,
       genreTagDelta: 0,
-      cooldownMs: 0,
+      cooldownMs: COOLDOWN_SKIP_MS,
       outcome: 'skip_mid',
     });
     expect(scorePlaybackEnd(10, 200)).toMatchObject({
       artistDelta: 0,
       genreTagDelta: 0,
-      cooldownMs: 0,
+      cooldownMs: COOLDOWN_SKIP_MS,
       outcome: 'skip_early',
     });
     expect(scoreAddToPlaylist()).toMatchObject({

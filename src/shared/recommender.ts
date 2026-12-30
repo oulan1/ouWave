@@ -11,6 +11,10 @@ export interface SessionContext {
   momentumTags: Map<string, number>;
   /** Tracks sourced directly from /related of user's tastes or current track. */
   relatedTrackIds: Set<number>;
+  /** Tracks already played/skipped in this browser session (never repeat in discovery modes). */
+  sessionSeenTrackIds: Set<number>;
+  /** Recent fresh tracks that received positive signals for 2-hop /related discovery. */
+  deepSeedTrackIds: number[];
 }
 
 export function createEmptySessionContext(): SessionContext {
@@ -20,6 +24,8 @@ export function createEmptySessionContext(): SessionContext {
     momentumGenres: new Map(),
     momentumTags: new Map(),
     relatedTrackIds: new Set(),
+    sessionSeenTrackIds: new Set(),
+    deepSeedTrackIds: [],
   };
 }
 
@@ -57,8 +63,14 @@ export function recordSessionFeedback(
     return;
   }
 
-  // Positive signal: clear temporary skip bias and ride the vibe
+  // Positive signal: clear temporary skip bias, ride the vibe, and record as 2-hop discovery seed
   ctx.skippedArtists.delete(track.user_id);
+  if (outcome === 'like' || outcome === 'finished' || outcome === 'engaged' || outcome === 'replay') {
+    const idx = ctx.deepSeedTrackIds.indexOf(track.id);
+    if (idx !== -1) ctx.deepSeedTrackIds.splice(idx, 1);
+    ctx.deepSeedTrackIds.unshift(track.id);
+    if (ctx.deepSeedTrackIds.length > 15) ctx.deepSeedTrackIds.pop();
+  }
   const boost = outcome === 'like' ? 1.2 : outcome === 'finished' ? 0.85 : outcome === 'replay' ? 0.95 : 0.4;
   if (genre) {
     const prevSkip = (ctx.skippedGenres.get(genre) ?? 0) - 1;
@@ -105,20 +117,34 @@ export function scoreCandidateTrack(
     score += Math.min(0.6, engagement * 4);
   }
 
-  // Freshness nudge (exponential decay over ~90 days, Yandex freshness factor)
+  // Freshness nudge (favor new uploads & recent releases in discovery modes)
   if (track.created_at) {
     const ts = Date.parse(track.created_at);
     if (Number.isFinite(ts) && ts <= now) {
       const ageDays = (now - ts) / (24 * 60 * 60 * 1000);
-      if (ageDays <= 180) {
-        score += 0.35 * Math.exp(-ageDays / 90);
+      if (ageDays <= 30) {
+        score += 0.85 * Math.exp(-ageDays / 30);
+      } else if (ageDays <= 180) {
+        score += 0.45 * Math.exp(-ageDays / 100);
       }
     }
   }
 
   // Organic /related candidate lift over generic charts
-  if (session?.relatedTrackIds?.has(track.id)) {
-    score += 0.7;
+  const isRelated = Boolean(session?.relatedTrackIds?.has(track.id));
+  if (isRelated) {
+    score += 0.85;
+  }
+
+  // Dampen repeated historical tracks & overexposed mega-hit chart tracks in 'default' mode
+  if (filters.mood === 'default') {
+    if (state.trackHistory.has(track.id)) {
+      score -= 1.8;
+    }
+    if (!isRelated) {
+      if (plays > 1_000_000) score -= 1.2;
+      else if (plays > 200_000) score -= 0.5;
+    }
   }
 
   // Serendipity bridge: unfamiliar artist inside a genre the user already enjoys
@@ -127,7 +153,7 @@ export function scoreCandidateTrack(
     !state.artistWeights.has(track.user_id) &&
     genreW > 0
   ) {
-    score += 0.55;
+    score += 0.95;
   }
 
   // Short-term session momentum & temporary skip pivot (no permanent weight loss!)
@@ -273,18 +299,33 @@ function getAdjacentGenreSet(state: ScScoringState, filters: WaveFilters): Set<s
 export function buildWaveQueue(opts: QueueBuildOptions): ScTrack[] {
   const rng = opts.rng ?? Math.random;
   const targetSize = opts.queueSize ?? 25;
-  const noveltyRatio = opts.noveltyRatio ?? 0.22; // 20–25% novelty slots
+  const isDiscoveryDefault = opts.filters.mood === 'default';
+  const noveltyRatio = opts.noveltyRatio ?? (isDiscoveryDefault ? 0.4 : 0.22);
+  const samplePoolLimit = isDiscoveryDefault ? 26 : 14;
+  const sampleTemp = isDiscoveryDefault ? 1.25 : 1.0;
 
-  const filtered = filterCandidates(opts.candidates, {
+  let filtered = filterCandidates(opts.candidates, {
     currentUserId: opts.currentUserId,
     filters: opts.filters,
     state: opts.state,
     now: opts.now,
   });
 
+  if (isDiscoveryDefault && filtered.length < 6) {
+    filtered = filterCandidates(opts.candidates, {
+      currentUserId: opts.currentUserId,
+      filters: opts.filters,
+      state: opts.state,
+      now: opts.now,
+      allowSeenFallback: true,
+    });
+  }
+
   const alreadyQueued = new Set<number>((opts.recentTracks ?? []).map((r) => r.trackId));
+  const sessionSeen =
+    opts.filters.mood !== 'favorite' ? opts.sessionContext?.sessionSeenTrackIds : undefined;
   const pool = filtered
-    .filter((t) => !alreadyQueued.has(t.id))
+    .filter((t) => !alreadyQueued.has(t.id) && !(sessionSeen && sessionSeen.has(t.id)))
     .map((track) => ({
       item: track,
       score: scoreCandidateTrack(track, opts.state, opts.filters, opts.sessionContext, opts.now),
@@ -318,12 +359,12 @@ export function buildWaveQueue(opts: QueueBuildOptions): ScTrack[] {
           adjacentGenres.has(entry.genre),
       );
       if (noveltyCandidates.length > 0) {
-        picked = softmaxSample(noveltyCandidates.slice(0, 12), 1.35, rng);
+        picked = softmaxSample(noveltyCandidates.slice(0, samplePoolLimit), 1.4, rng);
       }
     }
 
     if (!picked) {
-      picked = softmaxSample(eligible.slice(0, 14), 1.0, rng);
+      picked = softmaxSample(eligible.slice(0, samplePoolLimit), sampleTemp, rng);
     }
 
     if (!picked) break;

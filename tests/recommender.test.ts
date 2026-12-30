@@ -149,4 +149,55 @@ describe('recommender anti-looping', () => {
     const freshScore = scoreCandidateTrack(relatedFresh, state, DEFAULT_WAVE_FILTERS, ctx, now);
     expect(freshScore).toBeGreaterThan(oldScore + 1.0);
   });
+
+  it('filters out already-liked, session-seen, and previously heard tracks in default discovery mode and dampens forced mega-hits', () => {
+    const liked = makeTrack(301, 1, 'Techno');
+    const seen = makeTrack(302, 2, 'House');
+    const hist = makeTrack(303, 3, 'Ambient');
+    const forcedChartHit = { ...makeTrack(304, 4, 'Techno'), playback_count: 5_000_000 };
+    const freshDiscovery = {
+      ...makeTrack(305, 5, 'Techno'),
+      playback_count: 15_000,
+      created_at: new Date().toISOString(),
+    };
+    const extraFresh = [
+      makeTrack(306, 6, 'House'),
+      makeTrack(307, 7, 'Ambient'),
+      makeTrack(308, 8, 'Electronic'),
+      makeTrack(309, 9, 'Deep House'),
+    ];
+
+    const state: ScScoringState = {
+      artistWeights: new Map(),
+      genreWeights: new Map([['Techno', 3]]),
+      tagWeights: new Map(),
+      trackHistory: new Map(),
+      bannedTrackIds: new Set(),
+      mutedArtistIds: new Set(),
+      likedTrackIds: new Set([301]),
+      sessionHistoryTrackIds: new Set([303]),
+    };
+    const ctx = createEmptySessionContext();
+    ctx.sessionSeenTrackIds.add(302);
+    ctx.relatedTrackIds.add(305);
+
+    const queue = buildWaveQueue({
+      candidates: [liked, seen, hist, forcedChartHit, freshDiscovery, ...extraFresh],
+      currentUserId: null,
+      filters: DEFAULT_WAVE_FILTERS,
+      state,
+      sessionContext: ctx,
+      queueSize: 10,
+      rng: () => 0.1,
+    });
+
+    const ids = queue.map((t) => t.id);
+    expect(ids).not.toContain(301);
+    expect(ids).not.toContain(302);
+    expect(ids).not.toContain(303);
+    expect(ids).toContain(305);
+    expect(
+      scoreCandidateTrack(freshDiscovery, state, DEFAULT_WAVE_FILTERS, ctx),
+    ).toBeGreaterThan(scoreCandidateTrack(forcedChartHit, state, DEFAULT_WAVE_FILTERS, ctx) + 2);
+  });
 });

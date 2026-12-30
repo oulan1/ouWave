@@ -8,7 +8,12 @@ import type {
 
 export type StreamStuckReason = 'error' | 'stalled' | 'expired';
 
-export type PlaybackRecoveryAction = 'none' | 'resume' | 'recover_hls' | 'refresh_stream';
+export type PlaybackRecoveryAction =
+  | 'none'
+  | 'resume'
+  | 'recover_hls'
+  | 'refresh_stream'
+  | 'advance_next';
 
 export interface PlaybackRecoveryInput {
   userPaused: boolean;
@@ -19,17 +24,22 @@ export interface PlaybackRecoveryInput {
   pauseAttempts: number;
   stallMs: number;
   hlsRecoverCooldownOk: boolean;
+  nearEnd?: boolean;
 }
 
 export const MAX_PAUSE_RECOVERY_ATTEMPTS = 4;
 export const STALL_RECOVER_MS = 7_000;
 export const STALL_REFRESH_MS = 15_000;
 export const HLS_RECOVER_COOLDOWN_MS = 5_000;
+export const NEAR_END_ADVANCE_SEC = 1.8;
 
 /** Pure watchdog policy so playback never stays silently paused or stalled in background tabs. */
 export function decidePlaybackRecovery(input: PlaybackRecoveryInput): PlaybackRecoveryAction {
   if (input.userPaused || input.ended || !input.hasStream || input.crossfading) {
     return 'none';
+  }
+  if (input.nearEnd && (input.pausedUnexpectedly || input.stallMs >= STALL_RECOVER_MS)) {
+    return 'advance_next';
   }
   if (input.pausedUnexpectedly && input.pauseAttempts < MAX_PAUSE_RECOVERY_ATTEMPTS) {
     return 'resume';
@@ -55,6 +65,7 @@ export interface WaveAudioCallbacks {
   onEnded: () => void;
   onError: (msg: string) => void;
   onStreamStuck?: (info: { reason: StreamStuckReason; currentTime: number }) => void;
+  onTransitionStuck?: () => void;
   onSeekBack: (deltaSeconds: number) => void;
   onPrevAction: () => void;
   onNextAction: () => void;
@@ -116,21 +127,27 @@ interface AudioDeck {
 }
 
 export class WaveAudioPlayer {
+  private static readonly SILENT_WAV =
+    'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
   private decks: [AudioDeck, AudioDeck];
+  private unlockedDecks = new WeakSet<HTMLAudioElement>();
   private activeIdx: 0 | 1 = 0;
   private fadingOutIdx: 0 | 1 | null = null;
   private fadeTimer: number | null = null;
   private fadeCleanupTimer: number | null = null;
+  private transitionGuardTimer: number | null = null;
   private fadeSeq = 0;
   private crossfadeSeconds = 0;
   private userPaused = true;
   private watchdogTimer: number | null = null;
   private pauseRecoveryTimer: number | null = null;
+  private nearEndAdvanceTimer: number | null = null;
   private pauseRecoveryCount = 0;
   private lastProgressAt = 0;
   private lastProgressTime = 0;
   private lastHlsRecoverAt = 0;
   private stuckReported = false;
+  private endedReportedStream: ResolvedTrackStream | null = null;
   private readonly onVisibilityOrFocus = (): void => {
     if (!document.hidden) {
       this.runWatchdogCheck();
@@ -237,12 +254,78 @@ export class WaveAudioPlayer {
     });
   }
 
+  /** Warm-unlocks the standby <audio> element during a user gesture so dual-deck crossfade never hits NotAllowedError in background tabs. */
+  unlockStandbyDeck(): void {
+    const standby = this.decks[this.activeIdx === 0 ? 1 : 0];
+    if (this.unlockedDecks.has(standby.audio) || standby.stream || this.fadingOutIdx !== null) {
+      return;
+    }
+    try {
+      standby.audio.muted = true;
+      standby.audio.src = WaveAudioPlayer.SILENT_WAV;
+      const p = standby.audio.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          if (!standby.stream) {
+            standby.audio.pause();
+            standby.audio.removeAttribute('src');
+            standby.audio.muted = this.muted;
+          }
+          this.unlockedDecks.add(standby.audio);
+        }).catch(() => {
+          if (!standby.stream) {
+            standby.audio.removeAttribute('src');
+            standby.audio.muted = this.muted;
+          }
+        });
+      }
+    } catch {
+      // Ignore restricted environments
+    }
+  }
+
+  private clearTransitionGuard(): void {
+    if (this.transitionGuardTimer !== null) {
+      clearTimeout(this.transitionGuardTimer);
+      this.transitionGuardTimer = null;
+    }
+  }
+
+  private startTransitionGuard(): void {
+    this.clearTransitionGuard();
+    this.transitionGuardTimer = window.setTimeout(() => {
+      this.transitionGuardTimer = null;
+      if (!this.userPaused && this.activeDeck.audio.paused && !this.isCrossfading()) {
+        this.callbacks.onTransitionStuck?.();
+      }
+    }, 6_000);
+  }
+
+  private triggerEndedOnce(deck: AudioDeck): void {
+    if (deck.stream && this.endedReportedStream === deck.stream) return;
+    this.endedReportedStream = deck.stream;
+    this.stopWatchdog();
+    this.startTransitionGuard();
+    this.callbacks.onEnded();
+  }
+
+  private isDeckNearEnd(deck: AudioDeck): boolean {
+    const dur = this.getDeckDuration(deck);
+    return Number.isFinite(dur) && dur > 0 && dur - (deck.audio.currentTime || 0) <= NEAR_END_ADVANCE_SEC;
+  }
+
   private bindDeckEvents(deck: AudioDeck, index: 0 | 1): void {
     const isCurrent = () => this.activeIdx === index;
 
     deck.audio.addEventListener('play', () => {
       deck.lastTickTime = deck.audio.currentTime;
       if (isCurrent()) {
+        this.unlockedDecks.add(deck.audio);
+        this.clearTransitionGuard();
+        if (this.nearEndAdvanceTimer !== null) {
+          clearTimeout(this.nearEndAdvanceTimer);
+          this.nearEndAdvanceTimer = null;
+        }
         this.markProgress(deck.audio.currentTime);
         this.startWatchdog();
         this.emitState();
@@ -253,7 +336,26 @@ export class WaveAudioPlayer {
       if (isCurrent()) {
         this.emitState();
         if (!this.userPaused && !deck.audio.ended && this.fadingOutIdx === null && deck.stream) {
-          this.schedulePauseRecovery(deck, index);
+          if (this.isDeckNearEnd(deck)) {
+            // HTMLMediaElement / hls.js sometimes fires 'pause' 0.2-1.5s short of duration without firing 'ended'
+            if (this.nearEndAdvanceTimer === null) {
+              const streamRef = deck.stream;
+              this.nearEndAdvanceTimer = window.setTimeout(() => {
+                this.nearEndAdvanceTimer = null;
+                if (
+                  !this.userPaused &&
+                  this.activeIdx === index &&
+                  this.fadingOutIdx === null &&
+                  deck.stream === streamRef &&
+                  deck.audio.paused
+                ) {
+                  this.triggerEndedOnce(deck);
+                }
+              }, 220);
+            }
+          } else {
+            this.schedulePauseRecovery(deck, index);
+          }
         }
       }
     });
@@ -264,6 +366,8 @@ export class WaveAudioPlayer {
     deck.audio.addEventListener('playing', () => {
       deck.loading = false;
       if (isCurrent()) {
+        this.unlockedDecks.add(deck.audio);
+        this.clearTransitionGuard();
         this.markProgress(deck.audio.currentTime);
         this.startWatchdog();
         this.emitState();
@@ -318,8 +422,7 @@ export class WaveAudioPlayer {
         this.cleanupDeck(deck);
         return;
       }
-      this.stopWatchdog();
-      this.callbacks.onEnded();
+      this.triggerEndedOnce(deck);
     });
     deck.audio.addEventListener('error', () => {
       if (deck.stream && !deck.retriedWithoutCors) {
@@ -518,6 +621,10 @@ export class WaveAudioPlayer {
       clearTimeout(this.pauseRecoveryTimer);
       this.pauseRecoveryTimer = null;
     }
+    if (this.nearEndAdvanceTimer !== null) {
+      clearTimeout(this.nearEndAdvanceTimer);
+      this.nearEndAdvanceTimer = null;
+    }
   }
 
   private schedulePauseRecovery(deck: AudioDeck, index: 0 | 1): void {
@@ -590,8 +697,11 @@ export class WaveAudioPlayer {
       pauseAttempts: this.pauseRecoveryCount,
       stallMs: now - this.lastProgressAt,
       hlsRecoverCooldownOk: now - this.lastHlsRecoverAt >= HLS_RECOVER_COOLDOWN_MS,
+      nearEnd: this.isDeckNearEnd(deck),
     });
-    if (action === 'resume') {
+    if (action === 'advance_next') {
+      this.triggerEndedOnce(deck);
+    } else if (action === 'resume') {
       this.schedulePauseRecovery(deck, this.activeIdx);
     } else if (action === 'recover_hls') {
       this.lastHlsRecoverAt = now;
@@ -666,6 +776,9 @@ export class WaveAudioPlayer {
     startSeconds = 0,
   ): Promise<void> {
     this.cleanupDeck(deck);
+    if (this.endedReportedStream === stream) {
+      this.endedReportedStream = null;
+    }
     deck.stream = stream;
     deck.loading = true;
     deck.crossfadeRequested = false;
@@ -977,9 +1090,10 @@ export class WaveAudioPlayer {
     }
     if (seq !== this.fadeSeq || this.userPaused) return;
     if (!playOk && incoming.audio.paused) {
-      // Never kill outgoing into silence — advance cleanly via normal loadStream fallback!
+      // Fallback strictly onto the ALREADY-UNLOCKED outgoing deck so NotAllowedError on standby deck never silences Wave!
+      this.cleanupDeck(incoming);
       this.fadingOutIdx = null;
-      this.activeIdx = incomingIdx;
+      this.activeIdx = outgoingIdx;
       onFadeStart?.();
       await this.loadStream(stream, true, !incoming.audioReactive);
       return;
@@ -1043,7 +1157,11 @@ export class WaveAudioPlayer {
       this.fadingOutIdx = null;
       this.applyDeckLevel(incoming, 1, true);
       if (incoming.audio.paused && !this.userPaused) {
-        void incoming.audio.play().catch(() => {});
+        void incoming.audio.play().catch(() => {
+          if (this.activeIdx === incomingIdx && !this.userPaused) {
+            this.reportStreamStuck('error', incoming.audio.currentTime || 0);
+          }
+        });
       }
     };
 
@@ -1078,6 +1196,9 @@ export class WaveAudioPlayer {
   async play(): Promise<void> {
     this.userPaused = false;
     this.pauseRecoveryCount = 0;
+    this.endedReportedStream = null;
+    this.clearTransitionGuard();
+    this.unlockStandbyDeck();
     this.markProgress(this.activeDeck.audio.currentTime || 0);
     this.startWatchdog();
     await this.safeResumeAudioContext();
@@ -1106,6 +1227,7 @@ export class WaveAudioPlayer {
 
   pause(): void {
     this.userPaused = true;
+    this.clearTransitionGuard();
     this.stopWatchdog();
     this.cancelCrossfade();
     this.activeDeck.audio.pause();
@@ -1158,6 +1280,7 @@ export class WaveAudioPlayer {
 
   destroy(): void {
     this.userPaused = true;
+    this.clearTransitionGuard();
     this.stopWatchdog();
     document.removeEventListener('visibilitychange', this.onVisibilityOrFocus);
     window.removeEventListener('focus', this.onVisibilityOrFocus);

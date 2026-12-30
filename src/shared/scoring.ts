@@ -1,8 +1,9 @@
 export const HOUR_MS = 60 * 60 * 1000;
 export const DAY_MS = 24 * HOUR_MS;
 
-export const COOLDOWN_ENGAGED_MS = 12 * HOUR_MS;
-export const COOLDOWN_FINISHED_MS = 48 * HOUR_MS;
+export const COOLDOWN_ENGAGED_MS = 7 * DAY_MS;
+export const COOLDOWN_FINISHED_MS = 14 * DAY_MS;
+export const COOLDOWN_SKIP_MS = 7 * DAY_MS;
 export const COOLDOWN_EARLY_SKIP_MS = 30 * DAY_MS;
 export const AUTO_MUTE_DISLIKE_THRESHOLD = 3;
 export const SEEK_BACK_REWARD_THRESHOLD_SEC = 30;
@@ -68,10 +69,10 @@ export function scoreReplay(alreadyRewardedThisPlay: boolean): ScoreDelta {
 
 /**
  * Playback completion / skip scoring table (modeled on Yandex Music Listen+ & VK Music):
- * - >= 80% (full listen): artist +2.5, genre/tags +1.5, cooldown 48h
- * - 50% – 79% (engaged listen, Yandex Listen+ threshold): artist +0.75, genre/tags +0.5, cooldown 12h
- * - < 50% (short listen / skip): artist 0, genre/tags 0, cooldown 0
- *   (skips never subtract permanent taste weights — they only steer the current session mood)
+ * - >= 80% (full listen): artist +2.5, genre/tags +1.5, track cooldown 14d
+ * - 50% – 79% (engaged listen, Yandex Listen+ threshold): artist +0.75, genre/tags +0.5, track cooldown 7d
+ * - < 50% (short listen / skip): artist 0, genre/tags 0, track-only cooldown 7d
+ *   (skips never subtract permanent taste weights — they only steer the current session and prevent repeats)
  */
 export function scorePlaybackEnd(listenedSeconds: number, durationSeconds: number): ScoreDelta {
   const safeDuration = Math.max(durationSeconds, 1);
@@ -97,14 +98,14 @@ export function scorePlaybackEnd(listenedSeconds: number, durationSeconds: numbe
     return {
       artistDelta: 0,
       genreTagDelta: 0,
-      cooldownMs: 0,
+      cooldownMs: COOLDOWN_SKIP_MS,
       outcome: 'skip_mid',
     };
   }
   return {
     artistDelta: 0,
     genreTagDelta: 0,
-    cooldownMs: 0,
+    cooldownMs: COOLDOWN_SKIP_MS,
     outcome: 'skip_early',
   };
 }

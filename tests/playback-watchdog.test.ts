@@ -92,6 +92,12 @@ describe('playback watchdog recovery policy', () => {
     expect(
       decidePlaybackRecovery({ ...base, stallMs: STALL_REFRESH_MS, hlsRecoverCooldownOk: false }),
     ).toBe('refresh_stream');
+    expect(
+      decidePlaybackRecovery({ ...base, pausedUnexpectedly: true, nearEnd: true }),
+    ).toBe('advance_next');
+    expect(
+      decidePlaybackRecovery({ ...base, stallMs: STALL_RECOVER_MS, nearEnd: true }),
+    ).toBe('advance_next');
     expect(HLS_RECOVER_COOLDOWN_MS).toBeGreaterThan(0);
   });
 });
